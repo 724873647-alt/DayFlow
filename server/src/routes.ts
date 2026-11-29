@@ -286,3 +286,22 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
  try{const suggestions=backwardPlan(rows.data,target.data,today).map(s=>({...s,...rows.data.find(t=>t.id===s.id)!}));res.json({targetDate:target.data,suggestions:suggestions.filter(t=>!t.completed&&!t.inProgress),previewOnly:true});}catch{return res.status(409).json({error:"项目依赖无效，请检查循环或缺失任务"});}
  }catch(e){next(e);}
 });
+
+router.post("/projects/:id/plan/apply",async(req,res,next)=>{
+ const id=z.string().uuid().safeParse(req.params.id),moves=balanceApply.safeParse(req.body?.moves);
+ if(!id.success||!moves.success)return res.status(400).json({error:"调整数据无效"});
+ const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ if(moves.data.some(m=>m.to<today))return res.status(400).json({error:"不能应用过去日期"});
+ try{const c=await pool.connect();try{await c.query("BEGIN");
+ const p=await c.query("SELECT target_date FROM personal_projects WHERE id=$1 FOR UPDATE",[id.data]);
+ const target=scheduleDate.safeParse(p.rows[0]?.target_date);
+ const t=await c.query('SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 FOR UPDATE',[id.data]);
+ if(!target.success){await c.query("ROLLBACK");return res.status(409).json({error:"项目目标已变化"});}
+ const suggestions=backwardPlan(t.rows,target.data,today);
+ for(const m of moves.data){const row=t.rows.find(x=>x.id===m.id);if(!row||row.completed||row.inProgress||row.plannedDate!==m.from||suggestions.find(x=>x.id===m.id)?.suggestedDate!==m.to){await c.query("ROLLBACK");return res.status(409).json({error:"项目已变化，请重新生成建议"});}}
+ const dates=new Map<string,string|null>(t.rows.map(x=>[x.id,moves.data.find(m=>m.id===x.id)?.to??x.plannedDate]));
+ for(const row of t.rows){if(row.completed)continue;for(const dep of row.dependsOn){const prior=t.rows.find(x=>x.id===dep);if(prior?.completed)continue;const a=dates.get(dep),b=dates.get(row.id);if(b&&(!a||Date.parse(b)-Date.parse(a)<Math.max(1,prior?.waitDays??0)*86400000)){await c.query("ROLLBACK");return res.status(409).json({error:"所选日期与前置任务冲突"});}}}
+ for(const m of moves.data)await c.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND project_id=$3",[m.id,m.to,id.data]);
+ await c.query("COMMIT");res.json({ok:true});
+ }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}
+});
