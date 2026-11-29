@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Check, CheckCircle2, Circle, C
 
 type Task = { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null; plannedDate?:string|null; inProgress?:boolean };
 type Tab = "projects"|"plan"|"news"|"tasks"|"summary"|"settings";
-const API = import.meta.env.VITE_API_URL || "http://localhost:3001/api";
+const API = import.meta.env.PROD ? "/api" : (import.meta.env.VITE_API_URL || "http://localhost:3001/api");
 const today = new Date().toISOString().slice(0,10);
 const starter: Task[] = [
  {id:"demo-1",title:"规划本周最重要的三件事",dueDate:today,priority:"high",completed:false,category:"个人",createdAt:new Date().toISOString()},
