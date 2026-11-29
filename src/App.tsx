@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, Check, CheckCircle2, Circle, Clock3, Command, Compass, Flame, Plus, Search, Send, Sparkles, Target, Trash2, TrendingUp, X } from "lucide-react";
 
 type Task = { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null };
-type Tab = "plan"|"news"|"tasks"|"summary";
+type Tab = "plan"|"news"|"tasks"|"summary"|"settings";
 const API = import.meta.env.VITE_API_URL || "http://localhost:3001/api";
 const today = new Date().toISOString().slice(0,10);
 const dateLabel = new Intl.DateTimeFormat("zh-CN",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
@@ -11,7 +11,7 @@ const starter: Task[] = [
  {id:"demo-2",title:"留出 30 分钟阅读时间",dueDate:today,priority:"medium",completed:false,category:"成长",createdAt:new Date().toISOString()},
  {id:"demo-3",title:"整理桌面与工作空间",dueDate:today,priority:"low",completed:true,category:"生活",createdAt:new Date().toISOString()}
 ];
-const tabs:{id:Tab;label:string;icon:typeof CalendarDays}[]=[{id:"plan",label:"计划",icon:CalendarDays},{id:"news",label:"资讯",icon:Compass},{id:"tasks",label:"任务",icon:CheckCircle2},{id:"summary",label:"总结",icon:TrendingUp}];
+const tabs:{id:Tab;label:string;icon:typeof CalendarDays}[]=[{id:"plan",label:"计划",icon:CalendarDays},{id:"news",label:"资讯",icon:Compass},{id:"tasks",label:"任务",icon:CheckCircle2},{id:"summary",label:"总结",icon:TrendingUp},{id:"settings",label:"时间设置",icon:Clock3}];
 
 function validMinutes(v:number|null|undefined){return v==null||(Number.isInteger(v)&&v>=1&&v<=10080)}
 export default function App(){
@@ -58,6 +58,7 @@ export default function App(){
     <section className="section"><div className="section-head"><div><h3>今日安排</h3><p>从一件小事开始</p></div><button className="text-button" onClick={()=>setTab("tasks")}>全部任务 <span>→</span></button></div><div className="task-list">{tasks.filter(t=>t.dueDate===today).slice(0,5).map(t=><TaskRow key={t.id} task={t} onToggle={toggle} onDelete={remove}/>) }{!tasks.some(t=>t.dueDate===today)&&<Empty text="今天还没有安排，给自己设定一个小目标吧。"/>}</div></section>
     <div className="insight-grid"><div className="mini-card"><div className="mini-icon blue"><Target size={18}/></div><span>待完成任务</span><b>{pending.length}<small> 项</small></b><p>一步一步推进</p></div><div className="mini-card"><div className="mini-icon amber"><Flame size={18}/></div><span>今日完成</span><b>{done}<small> 项</small></b><p>每一次完成都值得</p></div><div className="mini-card"><div className="mini-icon violet"><Clock3 size={18}/></div><span>今日进度</span><b>{progress}<small>%</small></b><p>保持自己的节奏</p></div></div>
    </>}
+   {tab==="settings"&&<TimePreferences/>}
    {tab==="tasks"&&<><div className="eyebrow">保持清晰，持续前进</div><div className="page-heading"><div><h1>任务清单</h1><p>把想法变成行动，把行动变成习惯。</p></div><button className="primary-button" onClick={()=>setShowAdd(true)}><Plus size={17}/> 新建任务</button></div><div className="toolbar"><div className="search-box"><Search size={17}/><input id="task-search" placeholder="搜索任务..." value={query} onChange={e=>setQuery(e.target.value)}/></div><span className="muted">{visible.length} 项任务</span></div><div className="task-list card-list">{visible.map(t=><TaskRow key={t.id} task={t} onToggle={toggle} onDelete={remove}/>)}{!visible.length&&<Empty text="没有找到任务。试试新建一项吧。"/>}</div></>}
    {tab==="news"&&<><div className="eyebrow">保持好奇，持续输入</div><div className="page-heading"><div><h1>资讯探索</h1><p>精选信息，让输入更有价值。</p></div></div><div className="empty-panel"><div className="empty-symbol"><Compass size={26}/></div><h3>你的资讯空间正在准备中</h3><p>资讯源接入、频道订阅和真实 AI 摘要将在后续迭代中完成。这里不会展示伪造的新闻或摘要。</p><span className="feature-tag">下一阶段 · 资讯聚合与 AI 摘要</span></div></>}
    {tab==="summary"&&<><div className="eyebrow">回顾进步，发现节奏</div><div className="page-heading"><div><h1>今日总结</h1><p>看见自己的努力，也看见下一步。</p></div></div><div className="summary-card"><div><span>任务完成率</span><h2>{progress}%</h2><p>今天完成了 {done} 项任务，共有 {tasks.length} 项任务记录。</p></div><div className="summary-bar"><span style={{width:progress+"%"}}/></div></div><div className="insight-grid"><div className="mini-card"><span>已完成</span><b>{done}<small> 项</small></b></div><div className="mini-card"><span>待处理</span><b>{pending.length}<small> 项</small></b></div><div className="mini-card"><span>总任务</span><b>{tasks.length}<small> 项</small></b></div></div><div className="reflection"><Sparkles size={18}/><div><b>给今天的自己一句话</b><p>完成比完美更重要。为已经付出的努力点个赞。</p></div></div></>}
@@ -70,3 +71,24 @@ export default function App(){
 }
 function TaskRow({task,onToggle,onDelete}:{task:Task;onToggle:(id:string)=>void;onDelete:(id:string)=>void}){return <div className={"task-row "+(task.completed?"completed":"")}><button className="check-button" onClick={()=>onToggle(task.id)}>{task.completed?<CheckCircle2 size={20}/>:<Circle size={20}/>}</button><div className="task-info"><b>{task.title}</b><div><span className={"priority "+task.priority}>{task.priority==="high"?"高优先级":task.priority==="medium"?"中优先级":"低优先级"}</span><span className="task-category">{task.category}</span><span className="task-category">{task.estimatedMinutes==null?"耗时未设置":`预计 ${task.estimatedMinutes} 分钟`}</span></div></div><button className="delete-button" onClick={()=>onDelete(task.id)} aria-label="删除任务"><Trash2 size={16}/></button></div>}
 function Empty({text}:{text:string}){return <div className="empty-inline"><Check size={18}/>{text}</div>}
+
+type Preferences={workdays:number[];wake:string;sleep:string;start:string;end:string;lunchStart:string;lunchEnd:string;focus:number;rest:number;buffer:number;unknown:number};
+function TimePreferences(){
+ const [p,setP]=useState<Preferences|null>(null);
+ const [status,setStatus]=useState("正在读取设置…");
+ const [saving,setSaving]=useState(false);
+ const [configured,setConfigured]=useState(false);
+ const [reload,setReload]=useState(0);
+ useEffect(()=>{let active=true;setP(null);setStatus("正在读取设置…");fetch(API+"/time-preferences").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{if(active){setP(d.preferences);setConfigured(d.configured);setStatus("");}}).catch(()=>{if(active)setStatus("读取失败，请检查数据库连接或是否已执行迁移。");});return()=>{active=false};},[reload]);
+ if(!p)return <section><h1>个人时间偏好</h1><p role="status">{status}</p><button className="text-button" onClick={()=>setReload(v=>v+1)}>重新读取</button></section>;
+ const edit=<K extends keyof Preferences,>(key:K,value:Preferences[K])=>{setP(old=>old?{...old,[key]:value}:old);setStatus("有未保存的修改");};
+ const clock=/^(?:[01]\d|2[0-3]):[0-5]\d$/;
+ const valid=[p.wake,p.sleep,p.start,p.end,p.lunchStart,p.lunchEnd].every(v=>clock.test(v))&&p.wake<=p.start&&p.start<p.end&&p.end<=p.sleep&&p.start<=p.lunchStart&&p.lunchStart<=p.lunchEnd&&p.lunchEnd<=p.end&&([[p.focus,5,180],[p.rest,0,60],[p.buffer,0,50],[p.unknown,1,480]]).every(([v,min,max])=>Number.isInteger(v)&&v>=min&&v<=max);
+ const minutes=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3));
+ const available=valid?minutes(p.end)-minutes(p.start)-minutes(p.lunchEnd)+minutes(p.lunchStart):0;
+ const budget=Math.floor(available*(100-p.buffer)/100);
+ async function save(){if(!valid||saving||!p)return;setSaving(true);try{const r=await fetch(API+"/time-preferences",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(!r.ok)throw Error();const d=await r.json();setP(d.preferences);setConfigured(true);setStatus("时间偏好已保存");}catch{setStatus("保存未确认，请重试或重新读取核对。");}finally{setSaving(false);}}
+ const times=[["wake","起床时间"],["sleep","睡觉时间"],["start","任务开始"],["end","任务结束"],["lunchStart","午休开始"],["lunchEnd","午休结束"]] as const;
+ const numbers=[["focus","专注时长（分钟）",5,180],["rest","休息间隔（分钟）",0,60],["buffer","弹性时间（%）",0,50],["unknown","未估时任务默认分钟数",1,480]] as const;
+ return <section><div className="page-heading"><div><h1>个人时间偏好</h1><p>设置每日计划的时间边界。</p></div></div>{!configured&&<p>以下为建议默认值，确认保存后才成为你的偏好。</p>}<fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0,display:"grid",gap:16}}><div className="mini-card"><h3>每周工作日</h3><div style={{display:"flex",flexWrap:"wrap",gap:12}}>{["一","二","三","四","五","六","日"].map((d,i)=><label key={i}><input type="checkbox" checked={p.workdays.includes(i+1)} onChange={e=>edit("workdays",e.target.checked?[...p.workdays,i+1].sort():p.workdays.filter(v=>v!==i+1))}/> 周{d}</label>)}</div><p>未勾选的日期不作为默认工作日。</p></div><div className="mini-card"><h3>日常作息与任务时间</h3><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:12}}>{times.map(([k,label])=><label key={k}>{label}<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="time" value={p[k]} onChange={e=>edit(k,e.target.value)}/></label>)}</div><p>仅支持同日作息；午休起止相同表示无午休。</p></div><div className="mini-card"><h3>专注与弹性</h3><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:12}}>{numbers.map(([k,label,min,max])=><label key={k}>{label}<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="number" min={min} max={max} step={1} value={Number.isNaN(p[k])?"":p[k]} onChange={e=>edit(k,e.target.value===""?NaN:Number(e.target.value))}/></label>)}</div></div></fieldset>{valid?<div className="mini-card"><h3>工作日时间预算</h3><p>扣除午休：{available} 分钟</p><p>预留弹性后：{budget} 分钟</p><p>尚未扣除专注后的休息间隔。</p></div>:<p role="alert">请检查时间顺序和数值范围，暂不支持跨午夜作息。</p>}<div style={{display:"flex",gap:12,marginTop:16}}><button className="primary-button" disabled={!valid||saving} onClick={save}>{saving?"保存中…":"保存时间偏好"}</button><button className="text-button" disabled={saving} onClick={()=>setReload(v=>v+1)}>放弃修改并重新读取</button></div><p role="status">{status}</p></section>;
+}
