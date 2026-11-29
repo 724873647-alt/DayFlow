@@ -10,6 +10,19 @@ CREATE TABLE IF NOT EXISTS personal_projects (id uuid PRIMARY KEY, title text NO
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES personal_projects(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS depends_on uuid[] NOT NULL DEFAULT '{}';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS wait_days integer NOT NULL DEFAULT 0 CHECK (wait_days BETWEEN 0 AND 365);
+CREATE TABLE IF NOT EXISTS flexible_goals (
+ id uuid PRIMARY KEY, title text NOT NULL, cycle text NOT NULL CHECK (cycle IN ('day','week','month')),
+ target_count integer NOT NULL CHECK (target_count BETWEEN 1 AND 1000),
+ repeat_goal boolean NOT NULL DEFAULT false, start_date date NOT NULL,
+ priority text NOT NULL DEFAULT 'medium' CHECK (priority IN ('low','medium','high')),
+ estimated_minutes integer CHECK (estimated_minutes BETWEEN 1 AND 10080),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS flexible_goal_progress (
+ goal_id uuid NOT NULL REFERENCES flexible_goals(id) ON DELETE RESTRICT,
+ period_start date NOT NULL, completed_count integer NOT NULL DEFAULT 0 CHECK (completed_count BETWEEN 0 AND 100000),
+ PRIMARY KEY(goal_id,period_start)
+);
 CREATE INDEX IF NOT EXISTS tasks_project_id_idx ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS tasks_due_date_idx ON tasks(due_date);
 CREATE TABLE IF NOT EXISTS plans (id uuid PRIMARY KEY, title text NOT NULL, date text NOT NULL, notes text, created_at timestamptz NOT NULL DEFAULT now());
