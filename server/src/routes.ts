@@ -86,8 +86,8 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
  const prefs=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(prefs.rows[0]?.preferences??defaultPreferences);
- const q=await pool.query('SELECT id,title,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE completed=false ORDER BY created_at,id');
- type Candidate={id:string;title:string;dueDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null};
+ const q=await pool.query('SELECT id,title,category,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE completed=false ORDER BY created_at,id');
+ type Candidate={id:string;title:string;category:string;dueDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null};
  const rank={high:0,medium:1,low:2};
  const tasks=(q.rows as Candidate[]).sort((a,b)=>Number(!(a.dueDate&&a.dueDate<=date))-Number(!(b.dueDate&&b.dueDate<=date))||rank[a.priority]-rank[b.priority]||(a.dueDate??"9999").localeCompare(b.dueDate??"9999"));
  const m=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3));
@@ -127,7 +127,7 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  }
  }else reason="AI 未配置，已使用基础规则";
  }
- const blocks:{kind:"task"|"rest";start:string;end:string;taskId?:string;title:string}[]=[];
+ const blocks:{kind:"task"|"rest";start:string;end:string;taskId?:string;title:string;category?:string;priority?:Candidate["priority"];dueDate?:string|null;estimatedMinutes?:number}[]=[];
  const unscheduled:{id:string;title:string;minutes:number;reason:string}[]=[];
  let wi=0,cursor=windows[0]?.[0]??end,used=0,streak=0;
  for(const t of tasks){
@@ -140,10 +140,10 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  if(f>=p.focus){if(p.rest===0){f=0;continue;}const n=Math.min(p.rest,b-c);if(n<p.rest||u+n>budget){c=b;continue;}trial.push({kind:"rest",start:fmt(c),end:fmt(c+n),title:"专注休息"});c+=n;u+=n;f=0;continue;}
  const n=Math.min(left,p.focus-f,b-c,budget-u);
  if(n<=0)break;
- trial.push({kind:"task",start:fmt(c),end:fmt(c+n),taskId:t.id,title:t.title});c+=n;u+=n;f+=n;left-=n;
+ trial.push({kind:"task",start:fmt(c),end:fmt(c+n),taskId:t.id,title:t.title,category:t.category,priority:t.priority,dueDate:t.dueDate,estimatedMinutes:duration});c+=n;u+=n;f+=n;left-=n;
  }
  if(left===0){blocks.push(...trial);wi=w;cursor=c;used=u;streak=f;}else unscheduled.push({id:t.id,title:t.title,minutes:duration,reason:workday?"剩余时间不足":"非工作日"});
  }
- res.json({date,source,reason,workday,available,budget,used,blocks,unscheduled,configured:prefs.rows.length>0});
+ res.json({date,source,reason,workday,available,budget,used,blocks,unscheduled,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd,configured:prefs.rows.length>0});
  }catch(e){next(e);}
 });
