@@ -147,3 +147,37 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  res.json({date,source,reason,workday,available,budget,used,blocks,unscheduled,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd,configured:prefs.rows.length>0});
  }catch(e){next(e);}
 });
+
+const scheduleDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
+const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional()});
+const scheduleSchema=z.object({date:scheduleDate,source:z.enum(["ai","rules"]),reason:z.string().max(500),workday:z.boolean(),available:z.number().int().min(0).max(1440),budget:z.number().int().min(0).max(1440),used:z.number().int().min(0).max(1440),configured:z.boolean(),dayStart:clock,dayEnd:clock,lunchStart:clock,lunchEnd:clock,blocks:z.array(scheduleBlock).max(1440),unscheduled:z.array(z.object({id:z.string().uuid(),title:z.string().max(240),minutes:z.number().int().positive(),reason:z.string().max(240)})).max(5000)});
+router.get("/daily-schedules/:date",async(req,res,next)=>{
+ const d=scheduleDate.safeParse(req.params.date);if(!d.success)return res.status(400).json({error:"日期无效"});
+ try{const q=await pool.query("SELECT schedule FROM daily_schedules WHERE date=$1",[d.data]);res.json({plan:q.rows[0]?.schedule??null});}catch(e){next(e);}
+});
+router.put("/daily-schedules/:date",async(req,res,next)=>{
+ const parsed=scheduleSchema.safeParse(req.body);if(!parsed.success||parsed.data.date!==req.params.date)return res.status(400).json({error:"计划数据无效"});
+ const s=parsed.data,now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ if(s.date<today)return res.status(400).json({error:"历史计划仅供查看"});
+ try{
+ const q=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
+ const p=timePreferencesSchema.parse(q.rows[0]?.preferences??defaultPreferences);
+ const m=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3));
+ const workday=p.workdays.includes(new Date(s.date+"T00:00:00Z").getUTCDay()||7);
+ const available=workday?m(p.end)-m(p.start)-m(p.lunchEnd)+m(p.lunchStart):0;
+ const budget=Math.min(s.budget,Math.floor(available*(100-p.buffer)/100));
+ const blocks=s.blocks.sort((a,b)=>a.start.localeCompare(b.start));
+ let used=0,last=p.start;
+ for(const b of blocks){
+ if(!workday||b.start<last||b.start>=b.end||b.end>p.end||(p.lunchStart<p.lunchEnd&&b.start<p.lunchEnd&&b.end>p.lunchStart)||(b.kind==="task"&&!b.taskId))return res.status(400).json({error:"日程重叠、超出工作时间或占用午休"});
+ used+=m(b.end)-m(b.start);last=b.end;
+ }
+ if(used>budget)return res.status(400).json({error:"超过时间预算"});
+ const ids=[...new Set(blocks.filter(b=>b.kind==="task").map(b=>b.taskId!))];
+ const tasks=await pool.query("SELECT id FROM tasks WHERE id=ANY($1::uuid[])",[ids]);
+ if(tasks.rows.length!==ids.length)return res.status(400).json({error:"存在已删除的任务，请重新生成计划"});
+ const plan={...s,blocks,used,budget,available:Math.min(s.available,available),workday,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd};
+ await pool.query("INSERT INTO daily_schedules(date,schedule) VALUES($1,$2::jsonb) ON CONFLICT(date) DO UPDATE SET schedule=EXCLUDED.schedule,updated_at=now()",[s.date,JSON.stringify(plan)]);
+ res.json({plan});
+ }catch(e){next(e);}
+});
