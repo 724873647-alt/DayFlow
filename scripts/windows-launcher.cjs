@@ -16,6 +16,29 @@ if(process.argv[2]==='stop'){
 } else {
   const token=crypto.randomBytes(32).toString('hex');
   let child, stopping=false;
+
+  const http=require('node:http');
+  let readinessTimer, browserCheckCancelled=false;
+  function ready(url){
+    return new Promise(resolve=>{
+      const req=http.get(url,res=>{res.resume();resolve(res.statusCode>=200&&res.statusCode<300);});
+      req.on('error',()=>resolve(false));
+      req.setTimeout(2000,()=>req.destroy());
+    });
+  }
+  async function openWhenReady(attempt=0){
+    if(stopping||browserCheckCancelled)return;
+    const checks=await Promise.all([ready('http://127.0.0.1:5173/'),ready('http://127.0.0.1:3001/api/health')]);
+    if(stopping||browserCheckCancelled)return;
+    if(checks.every(Boolean)){
+      console.log('[DayFlow] Services ready. Opening http://localhost:5173');
+      const opener=spawn('cmd.exe',['/d','/c','start','""','http://localhost:5173'],{stdio:'ignore',windowsHide:true,windowsVerbatimArguments:true});
+      opener.on('error',e=>console.error('[DayFlow] Browser launch failed: '+e.message+'; open http://localhost:5173 manually.'));
+      opener.on('exit',code=>console.log(code===0?'[DayFlow] Browser launch requested.':'[DayFlow] Browser launch failed; open http://localhost:5173 manually.'));
+    }else if(attempt<59){
+      readinessTimer=setTimeout(()=>openWhenReady(attempt+1),1000);
+    }else console.log('[DayFlow] Readiness check timed out. Try http://localhost:5173 manually.');
+  }
   const server=net.createServer(c=>{
     let data='';
     c.setTimeout(2000,()=>c.destroy());
@@ -30,6 +53,8 @@ if(process.argv[2]==='stop'){
     });
   });
   function cleanup(){
+    browserCheckCancelled=true;
+    clearTimeout(readinessTimer);
     try{if(JSON.parse(fs.readFileSync(state,'utf8')).token===token)fs.unlinkSync(state);}catch{}
     server.close();
   }
@@ -48,6 +73,7 @@ if(process.argv[2]==='stop'){
     child=spawn(process.execPath,[path.join(root,'node_modules','concurrently','dist','bin','concurrently.js'),'--kill-others','npm.cmd run dev:api','npm.cmd run dev:web -- --host 127.0.0.1 --strictPort'],{cwd:root,stdio:'inherit'});
     child.on('error',e=>{console.error(e.message);cleanup();});
     child.on('exit',()=>cleanup());
+    openWhenReady();
   });
   process.on('SIGINT',stop);
   process.on('SIGTERM',stop);
