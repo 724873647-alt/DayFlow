@@ -27,3 +27,33 @@ router.post("/ai/task-draft",async(req,res)=>{
  res.json({draft:parsed.data});
  }catch{return res.status(502).json({error:"无法解析任务，请重试"});}
 });
+
+router.post("/ai/task-breakdown",async(req,res)=>{
+ const input=z.object({message:z.string().trim().min(1).max(4000),today:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).safeParse(req.body);
+ if(!input.success)return res.status(400).json({error:"请输入任务描述"});
+ const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
+ if(!key||!model)return res.status(503).json({error:"AI 服务尚未配置"});
+ try{
+ const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:"你是任务草稿解析器。今天是 "+input.data.today+"（用户本地日期）。只输出一个包含 1 至 10 个可执行子任务的 JSON 数组，每项字段 title、dueDate（YYYY-MM-DD 或 null）、priority（low/medium/high，默认 medium）、category（默认 收件箱）。按执行顺序拆解目标，避免重复，不明确时输出空数组。不要编造日期，不要声称已保存，不要输出 Markdown。时间暂不支持独立字段。"}, {role:"user",content:input.data.message}]}),signal:AbortSignal.timeout(90000)});
+ if(!response.ok)return res.status(502).json({error:"模型请求失败，请检查额度或稍后重试"});
+ const data=await response.json() as {choices?:{message?:{content?:string}}[]};
+ const raw=data.choices?.[0]?.message?.content?.trim()||"";
+ const parsed=z.array(draftSchema).min(1).max(10).safeParse(JSON.parse(raw.replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"")));
+ if(!parsed.success)return res.status(422).json({error:"未能拆解有效任务，请补充描述"});
+ res.json({drafts:parsed.data});
+ }catch{return res.status(502).json({error:"无法解析任务，请重试"});}
+});
+
+
+router.post("/tasks/batch",async(req,res,next)=>{
+ try{
+ const list=z.array(taskSchema.extend({dueDate:draftSchema.shape.dueDate,category:draftSchema.shape.category})).min(1).max(10).parse(req.body?.tasks);
+ const client=await pool.connect();
+ try{
+ await client.query("BEGIN");
+ for(const t of list)await client.query("INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at) VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()))",[t.id,t.title,t.dueDate,t.priority,t.completed,t.category,t.createdAt??null]);
+ await client.query("COMMIT");
+ }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+ res.status(201).json({tasks:list});
+ }catch(e){next(e);}
+});
