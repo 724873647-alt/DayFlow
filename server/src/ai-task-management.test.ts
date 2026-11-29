@@ -23,7 +23,7 @@ beforeEach(async()=>{
  mocks.clientQuery.mockResolvedValue({rows:[]});mocks.query.mockResolvedValue({rows:[]});
  const app=express();app.use(express.json());app.use("/api",router);
  app.use((err:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{res.status(err instanceof ZodError?400:500).json({error:"test error"});});
- await new Promise<void>(resolve=>{server=app.listen(0,"127.0.0.1",resolve)});
+ await new Promise<void>((resolve,reject)=>{server=app.listen(0,"127.0.0.1",(error?:Error)=>{if(error)reject(error);else resolve();});});
  base="http://127.0.0.1:"+(server.address() as AddressInfo).port+"/api";
 });
 afterEach(async()=>{try{if(server)await new Promise<void>((resolve,reject)=>{server.close(e=>e?reject(e):resolve());server.closeAllConnections();});}finally{vi.unstubAllGlobals();vi.unstubAllEnvs();}});
