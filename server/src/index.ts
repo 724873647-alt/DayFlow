@@ -9,9 +9,9 @@ const app=express();
 const production=process.env.NODE_ENV==="production";
 const user=process.env.DAYFLOW_USER||"";
 const password=process.env.DAYFLOW_PASSWORD||"";
-const origin=process.env.WEB_ORIGIN||"http://localhost:5173";
+const origin=process.env.WEB_ORIGIN||(process.env.RENDER_EXTERNAL_URL||"http://localhost:5173");
 const dist=resolve("dist");
-if(production&&(!user||password.length<20||!/^https:\/\/[^/]+$/.test(origin)||!existsSync(resolve(dist,"index.html"))))throw Error("Production requires DAYFLOW_USER, DAYFLOW_PASSWORD (20+ characters), HTTPS WEB_ORIGIN and built frontend");
+if(production&&(!process.env.DATABASE_URL||!user||user.includes(":")||password.length<20||!/^https:\/\/[^/]+$/.test(origin)||!existsSync(resolve(dist,"index.html"))))throw Error("Production requires DAYFLOW_USER, DAYFLOW_PASSWORD (20+ characters), HTTPS WEB_ORIGIN and built frontend");
 app.disable("x-powered-by");
 if(production){
  const hash=(s:string)=>createHash("sha256").update(s).digest();
@@ -24,7 +24,7 @@ if(production){
   if(req.path==="/healthz"&&req.method==="GET"){res.status(200).send("ok");return;}
   const auth=req.get("authorization")||"";
   if(!auth.startsWith("Basic ")||!timingSafeEqual(hash(Buffer.from(auth.slice(6),"base64").toString("utf8")),expected)){res.set("WWW-Authenticate",'Basic realm="DayFlow", charset="UTF-8"');res.status(401).send("Authentication required");return;}
-  if(!["GET","HEAD","OPTIONS"].includes(req.method)&&(req.get("origin")!==origin||!req.is("application/json"))){res.status(403).json({error:"Invalid request origin or content type"});return;}
+  if(!["GET","HEAD","OPTIONS"].includes(req.method)&&(req.get("origin")!==origin||(req.method!=="DELETE"&&!req.is("application/json")))){res.status(403).json({error:"Invalid request origin or content type"});return;}
   next();
  });
 }else app.use(cors({origin}));
