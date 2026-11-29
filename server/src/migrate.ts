@@ -8,6 +8,8 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS in_progress boolean NOT NULL DEFAULT 
 CREATE TABLE IF NOT EXISTS capacity_preferences (id integer PRIMARY KEY CHECK (id=1), preferences jsonb NOT NULL);
 CREATE TABLE IF NOT EXISTS personal_projects (id uuid PRIMARY KEY, title text NOT NULL, goal text NOT NULL, target_date text, conversation jsonb NOT NULL DEFAULT '[]', sources jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES personal_projects(id) ON DELETE SET NULL;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS depends_on uuid[] NOT NULL DEFAULT '{}';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS wait_days integer NOT NULL DEFAULT 0 CHECK (wait_days BETWEEN 0 AND 365);
 CREATE INDEX IF NOT EXISTS tasks_project_id_idx ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS tasks_due_date_idx ON tasks(due_date);
 CREATE TABLE IF NOT EXISTS plans (id uuid PRIMARY KEY, title text NOT NULL, date text NOT NULL, notes text, created_at timestamptz NOT NULL DEFAULT now());
