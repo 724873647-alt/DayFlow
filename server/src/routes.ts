@@ -81,6 +81,9 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  if(!input.success)return res.status(400).json({error:"请选择有效日期"});
  try{
  const {date,useAI,notBefore}=input.data;
+ const now=new Date();
+ const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
  const prefs=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(prefs.rows[0]?.preferences??defaultPreferences);
  const q=await pool.query('SELECT id,title,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE completed=false ORDER BY created_at,id');
