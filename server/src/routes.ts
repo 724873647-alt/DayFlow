@@ -58,3 +58,20 @@ router.post("/tasks/batch",async(req,res,next)=>{
  res.status(201).json({tasks:list});
  }catch(e){next(e);}
 });
+
+const clock=z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+const timePreferencesSchema=z.object({
+ workdays:z.array(z.number().int().min(1).max(7)).max(7).refine(v=>new Set(v).size===v.length),
+ wake:clock,sleep:clock,start:clock,end:clock,lunchStart:clock,lunchEnd:clock,
+ focus:z.number().int().min(5).max(180),rest:z.number().int().min(0).max(60),
+ buffer:z.number().int().min(0).max(50),unknown:z.number().int().min(1).max(480)
+}).refine(p=>p.wake<=p.start&&p.start<p.end&&p.end<=p.sleep&&p.start<=p.lunchStart&&p.lunchStart<=p.lunchEnd&&p.lunchEnd<=p.end,{message:"时间顺序不正确；暂仅支持同日作息"});
+const defaultPreferences={workdays:[1,2,3,4,5],wake:"07:00",sleep:"23:00",start:"09:00",end:"18:00",lunchStart:"12:00",lunchEnd:"13:30",focus:45,rest:10,buffer:20,unknown:30};
+router.get("/time-preferences",async(_req,res,next)=>{
+ try{const q=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");res.json({preferences:timePreferencesSchema.parse(q.rows[0]?.preferences??defaultPreferences),configured:q.rows.length>0});}catch(e){next(e);}
+});
+router.put("/time-preferences",async(req,res,next)=>{
+ const parsed=timePreferencesSchema.safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:"时间偏好无效，请检查时间顺序及数值范围"});
+ try{await pool.query("INSERT INTO time_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=now()",[JSON.stringify(parsed.data)]);res.json({preferences:parsed.data,configured:true});}catch(e){next(e);}
+});
