@@ -223,6 +223,13 @@ router.post("/planning/balance",async(req,res,next)=>{
  }
  const ids=new Set(candidates.map(t=>t.id)),duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
  const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.filter(t=>t.plannedDate===date&&!ids.has(t.id)).reduce((n,t)=>n+duration(t),0)};});
+ // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
+ const flexible=(await pool.query(`SELECT g.id,g.title,g.cycle,g.target_count AS target,g.estimated_minutes AS minutes,g.priority,g.start_date::text AS start,g.repeat_goal AS repeat,COALESCE((SELECT jsonb_object_agg(period_start::text,completed_count) FROM flexible_goal_progress WHERE goal_id=g.id),'{}'::jsonb) AS progress FROM flexible_goals g WHERE g.start_date<=$1::date`,[end])).rows as {id:string;title:string;cycle:"day"|"week"|"month";target:number;minutes:number|null;priority:string;start:string;repeat:boolean;progress:Record<string,number>}[];
+ const reservations:{title:string;periodStart:string;remaining:number;minutes:number;reservedMinutes:number}[]=[];
+ const reserveByDate:Record<string,number>={};
+ function bounds(date:string,cycle:string){const d=new Date(date+"T12:00:00Z");if(cycle==="week")d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);if(cycle==="month")d.setUTCDate(1);const first=d.toISOString().slice(0,10);if(cycle==="month")d.setUTCMonth(d.getUTCMonth()+1);else d.setUTCDate(d.getUTCDate()+(cycle==="week"?7:1));return {first,next:d.toISOString().slice(0,10)};}
+ for(const g of flexible){const seen=new Set<string>();for(const date of dates){if(date<g.start)continue;const b=bounds(date,g.cycle);if(seen.has(b.first)||(!g.repeat&&b.first!==bounds(g.start,g.cycle).first))continue;seen.add(b.first);const remaining=Math.max(0,g.target-(g.progress[b.first]??0));const minutes=remaining*(g.minutes??p.unknown);const allDates:string[]=[];for(let n=Date.parse(b.first);n<Date.parse(b.next);n+=86400000){const d=new Date(n).toISOString().slice(0,10);if(d>=today&&d>=g.start)allDates.push(d);}const weight=(d:string)=>p.minutes[(new Date(d+"T12:00:00Z").getUTCDay()+6)%7];const total=allDates.reduce((n,d)=>n+weight(d),0);let reservedMinutes=0;for(const d of days.filter(d=>d.date>=b.first&&d.date<b.next&&d.date>=g.start)){const amount=total?minutes*weight(d.date)/total:minutes/Math.max(1,allDates.length);reserveByDate[d.date]=(reserveByDate[d.date]??0)+amount;reservedMinutes+=amount;}reservations.push({title:g.title,periodStart:b.first,remaining,minutes,reservedMinutes:Math.round(reservedMinutes)});}}
+ for(const d of days){reserveByDate[d.date]=Math.round(reserveByDate[d.date]??0);d.load+=reserveByDate[d.date];}
  const moves:{id:string;title:string;from:string|null;to:string;minutes:number;dueDate:string|null}[]=[],unplaced:{id:string;title:string;reason:string}[]=[];
  for(const t of candidates){
  const eligible=days.filter(d=>d.available>0&&(!t.dueDate||d.date<=t.dueDate||t.dueDate<today));
@@ -232,7 +239,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  eligible.sort((a,b)=>score(a)-score(b)||a.date.localeCompare(b.date));const d=eligible[0];d.load+=n;
  if(t.plannedDate!==d.date)moves.push({id:t.id,title:t.title,from:t.plannedDate,to:d.date,minutes:n,dueDate:t.dueDate});
  }
- res.json({source,reason,moves,unplaced,days});
+ res.json({source,reason,moves,unplaced,days,reservations,reserveByDate});
  }catch(e){next(e);}
 });
 const balanceApply=z.array(z.object({id:z.string().uuid(),from:scheduleDate.nullable(),to:scheduleDate})).min(1).max(500).refine(v=>new Set(v.map(t=>t.id)).size===v.length);
