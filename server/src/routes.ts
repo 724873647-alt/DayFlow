@@ -1,3 +1,4 @@
+import { backwardPlan } from "./project-planning.js";
 import { searchWeb } from "./web-search.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -267,3 +268,19 @@ const projectInput=z.object({id:z.string().uuid(),title:z.string().trim().min(1)
 router.get("/projects",async(_req,res,next)=>{try{const q=await pool.query('SELECT p.id,p.title,p.goal,p.target_date AS "targetDate",p.created_at AS "createdAt",count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id GROUP BY p.id ORDER BY p.created_at DESC');res.json({projects:q.rows});}catch(e){next(e);}});
 router.get("/projects/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"项目编号无效"});try{const q=await pool.query('SELECT id,title,goal,target_date AS "targetDate",conversation,sources FROM personal_projects WHERE id=$1',[id.data]);if(!q.rowCount)return res.status(404).json({error:"项目不存在"});const t=await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,completed,in_progress AS "inProgress",category,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE project_id=$1 ORDER BY created_at,id',[id.data]);res.json({project:q.rows[0],tasks:t.rows});}catch(e){next(e);}});
 router.post("/projects",async(req,res,next)=>{const p=projectInput.safeParse(req.body);if(!p.success)return res.status(400).json({error:"项目数据无效"});const v=p.data;try{const c=await pool.connect();try{await c.query("BEGIN");await c.query("INSERT INTO personal_projects(id,title,goal,target_date,conversation,sources) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[v.id,v.title,v.goal,v.targetDate,JSON.stringify(v.conversation),JSON.stringify(v.sources)]);for(const t of v.tasks)await c.query("INSERT INTO tasks(id,title,due_date,priority,category,estimated_minutes,project_id) VALUES($1,$2,$3,$4,$5,$6,$7)",[t.id,t.title,t.dueDate,t.priority,t.category,t.estimatedMinutes??null,v.id]);await c.query("COMMIT");res.status(201).json({id:v.id});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}});
+
+router.post("/projects/:id/plan",async(req,res,next)=>{
+ const id=z.string().uuid().safeParse(req.params.id);
+ if(!id.success)return res.status(400).json({error:"项目编号无效"});
+ try{
+ const q=await pool.query('SELECT target_date FROM personal_projects WHERE id=$1',[id.data]);
+ if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
+ const target=scheduleDate.safeParse(q.rows[0].target_date);
+ if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
+ const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1',[id.data]);
+ const now=new Date();const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ const schema=z.array(z.object({id:z.string().uuid(),title:z.string(),dependsOn:z.array(z.string().uuid()),waitDays:z.number().int().min(0).max(365),dueDate:scheduleDate.nullable(),plannedDate:scheduleDate.nullable(),completed:z.boolean(),inProgress:z.boolean()}));
+ const rows=schema.safeParse(t.rows);if(!rows.success)return res.status(409).json({error:"项目任务日期或依赖数据无效"});
+ try{const suggestions=backwardPlan(rows.data,target.data,today).map(s=>({...s,...rows.data.find(t=>t.id===s.id)!}));res.json({targetDate:target.data,suggestions:suggestions.filter(t=>!t.completed&&!t.inProgress),previewOnly:true});}catch{return res.status(409).json({error:"项目依赖无效，请检查循环或缺失任务"});}
+ }catch(e){next(e);}
+});
