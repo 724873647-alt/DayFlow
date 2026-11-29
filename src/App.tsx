@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, Check, CheckCircle2, Circle, Clock3, Command, Compass, Flame, Plus, Search, Send, Sparkles, Target, Trash2, TrendingUp, X } from "lucide-react";
+import { CalendarDays, Check, CheckCircle2, Circle, Clock3, Command, Compass, Plus, Search, Send, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
 
 type Task = { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null; plannedDate?:string|null; inProgress?:boolean };
 type Tab = "projects"|"plan"|"news"|"tasks"|"summary"|"settings";
 const API = import.meta.env.VITE_API_URL || "http://localhost:3001/api";
 const today = new Date().toISOString().slice(0,10);
-const dateLabel = new Intl.DateTimeFormat("zh-CN",{weekday:"long",month:"long",day:"numeric"}).format(new Date());
 const starter: Task[] = [
  {id:"demo-1",title:"规划本周最重要的三件事",dueDate:today,priority:"high",completed:false,category:"个人",createdAt:new Date().toISOString()},
  {id:"demo-2",title:"留出 30 分钟阅读时间",dueDate:today,priority:"medium",completed:false,category:"成长",createdAt:new Date().toISOString()},
@@ -36,7 +35,6 @@ export default function App(){
  const progress=tasks.length?Math.round(done/tasks.length*100):0;
  const visible=useMemo(()=>tasks.filter(t=>t.title.toLowerCase().includes(query.toLowerCase())),[tasks,query]);
  async function patchTask(id:string,patch:Record<string,unknown>){const r=await fetch(API+"/lightweight-tasks/"+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(patch)});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");setTasks(old=>old.map(t=>t.id===id?d.task:t));}
- async function persist(next:Task[]){setTasks(next);if(online){try{const r=await fetch(API+"/tasks/sync",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({tasks:next})});if(!r.ok)throw Error();}catch{setOnline(false);setNotice("与服务器同步失败，当前显示内容暂留在本次页面中。");}}}
  async function addTask(){const title=draft.trim();if(!title)return;const task:Task={id:crypto.randomUUID(),title,dueDate:null,priority,completed:false,category:"收件箱",createdAt:new Date().toISOString()};if(online){try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});if(!r.ok)throw Error();}catch{setNotice("创建失败，请重试");return;}}setTasks(old=>[task,...old]);setDraft("");setShowAdd(false);setTab("tasks");}
  async function toggle(id:string){const t=tasks.find(t=>t.id===id);if(!t)return;if(online){try{await patchTask(id,{status:t.completed?"pending":"done"});}catch{setNotice("任务状态保存失败");}}else setTasks(old=>old.map(x=>x.id===id?{...x,completed:!x.completed,inProgress:false}:x));}
  async function remove(id:string){if(online){try{const r=await fetch(API+"/tasks/"+id,{method:"DELETE"});if(!r.ok)throw Error();}catch{setNotice("删除失败");return;}}setTasks(old=>old.filter(t=>t.id!==id));}
@@ -78,7 +76,7 @@ function TaskRow({task,onToggle,onDelete}:{task:Task;onToggle:(id:string)=>void;
 function Empty({text}:{text:string}){return <div className="empty-inline"><Check size={18}/>{text}</div>}
 
 type Preferences={workdays:number[];wake:string;sleep:string;start:string;end:string;lunchStart:string;lunchEnd:string;focus:number;rest:number;buffer:number;unknown:number};
-function TimePreferences(){
+export function TimePreferences(){
  const [p,setP]=useState<Preferences|null>(null);
  const [status,setStatus]=useState("正在读取设置…");
  const [saving,setSaving]=useState(false);
@@ -100,7 +98,7 @@ function TimePreferences(){
 
 type PlanDraft={date:string;source:"ai"|"rules";reason:string;workday:boolean;available:number;budget:number;used:number;configured:boolean;dayStart:string;dayEnd:string;lunchStart:string;lunchEnd:string;blocks:{kind:"task"|"rest";start:string;end:string;taskId?:string;title:string;category?:string;priority?:"high"|"medium"|"low";dueDate?:string|null;estimatedMinutes?:number;status?:"pending"|"active"|"done"|"skipped";actualMinutes?:number}[];unscheduled:{id:string;title:string;minutes:number;reason:string}[]};
 function localDay(now:Date){return now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");}
-function DailyPlan({online}:{online:boolean}){
+export function DailyPlan({online}:{online:boolean}){
  const [date,setDate]=useState(()=>localDay(new Date()));
  const [plan,setPlan]=useState<PlanDraft|null>(null);
  const [busy,setBusy]=useState(false);
