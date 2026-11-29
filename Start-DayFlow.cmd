@@ -24,7 +24,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-start "" /min powershell -NoProfile -Command "for ($i=0; $i -lt 60; $i++) { try { $null=Invoke-WebRequest -UseBasicParsing 'http://localhost:5173' -TimeoutSec 2; $null=Invoke-WebRequest -UseBasicParsing 'http://localhost:3001/api/health' -TimeoutSec 2; Start-Process 'http://localhost:5173'; exit } catch { Start-Sleep -Seconds 1 } }"
 node "%~dp0scripts\windows-launcher.cjs"
 echo DayFlow stopped.
 pause
