@@ -16,6 +16,7 @@ app.disable("x-powered-by");
 if(production){
  const hash=(s:string)=>createHash("sha256").update(s).digest();
  const expected=hash(user+":"+password);
+ let failures=0,windowStart=Date.now();
  app.use((req,res,next)=>{
   res.set("Cache-Control","no-store");
   res.set("X-Content-Type-Options","nosniff");
@@ -23,7 +24,7 @@ if(production){
   res.set("Referrer-Policy","no-referrer");
   if(req.path==="/healthz"&&req.method==="GET"){res.status(200).send("ok");return;}
   const auth=req.get("authorization")||"";
-  if(!auth.startsWith("Basic ")||!timingSafeEqual(hash(Buffer.from(auth.slice(6),"base64").toString("utf8")),expected)){res.set("WWW-Authenticate",'Basic realm="DayFlow", charset="UTF-8"');res.status(401).send("Authentication required");return;}
+  if(!auth.startsWith("Basic ")||!timingSafeEqual(hash(Buffer.from(auth.slice(6),"base64").toString("utf8")),expected)){if(Date.now()-windowStart>=60000){windowStart=Date.now();failures=0;} if(++failures>30){res.set("Retry-After","60");res.status(429).send("Too many authentication attempts");return;} res.set("WWW-Authenticate",'Basic realm="DayFlow", charset="UTF-8"');res.status(401).send("Authentication required");return;}
   if(!["GET","HEAD","OPTIONS"].includes(req.method)&&(req.get("origin")!==origin||(req.method!=="DELETE"&&!req.is("application/json")))){res.status(403).json({error:"Invalid request origin or content type"});return;}
   next();
  });
