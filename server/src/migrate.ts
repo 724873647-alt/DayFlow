@@ -1,5 +1,8 @@
 import "dotenv/config";
-import { pool } from "./db.js";
+import { Pool } from "pg";
+const url=process.env.DATABASE_DIRECT_URL||process.env.DATABASE_URL;
+if(process.env.NODE_ENV==="production"&&!process.env.DATABASE_DIRECT_URL)throw Error("DATABASE_DIRECT_URL required for production migration");
+const pool=new Pool({connectionString:url});
 const sql = `CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS tasks (id uuid PRIMARY KEY, title text NOT NULL, due_date text, priority text NOT NULL DEFAULT 'medium' CHECK (priority IN ('low','medium','high')), completed boolean NOT NULL DEFAULT false, category text NOT NULL DEFAULT '收件箱', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS estimated_minutes integer CHECK (estimated_minutes BETWEEN 1 AND 10080);
