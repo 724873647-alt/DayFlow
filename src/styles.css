@@ -40,3 +40,9 @@ progress{accent-color:var(--accent);height:9px}
 .day-detail,.flexible-card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin:12px 0}
 .flexible-section{margin-bottom:22px}.flexible-card p{margin:5px 0 10px;color:var(--muted)}
 @media(max-width:640px){.calendar-grid{gap:3px}.calendar-day{padding:5px 3px;min-height:56px;border-radius:7px}.calendar-grid.week .calendar-day{min-height:68px}.calendar-task{display:none}.calendar-count{font-size:10px}.day-detail,.flexible-card{padding:12px}.calendar-day strong{font-size:13px}}
+
+/* Accessible calendar period navigation */
+.calendar-nav-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 48px;width:48px;height:48px;border:1px solid #a9c4b8;border-radius:12px;background:#e6efe9;color:#315d4e;cursor:pointer;}
+.calendar-nav-button:hover:not(:disabled){background:#d5e6dc;border-color:#416f60;}
+.calendar-nav-button:disabled{opacity:.45;cursor:not-allowed;}
+.calendar-nav-button:focus-visible{outline:2px solid #416f60;outline-offset:3px;}
