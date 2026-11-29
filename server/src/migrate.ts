@@ -6,6 +6,9 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS estimated_minutes integer CHECK (esti
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS planned_date text;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS in_progress boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS capacity_preferences (id integer PRIMARY KEY CHECK (id=1), preferences jsonb NOT NULL);
+CREATE TABLE IF NOT EXISTS personal_projects (id uuid PRIMARY KEY, title text NOT NULL, goal text NOT NULL, target_date text, conversation jsonb NOT NULL DEFAULT '[]', sources jsonb NOT NULL DEFAULT '[]', created_at timestamptz NOT NULL DEFAULT now());
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS project_id uuid REFERENCES personal_projects(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tasks_project_id_idx ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS tasks_due_date_idx ON tasks(due_date);
 CREATE TABLE IF NOT EXISTS plans (id uuid PRIMARY KEY, title text NOT NULL, date text NOT NULL, notes text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS reflections (id uuid PRIMARY KEY, period text NOT NULL, date text NOT NULL, content text NOT NULL, metrics jsonb, created_at timestamptz NOT NULL DEFAULT now());
