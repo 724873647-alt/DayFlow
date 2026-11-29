@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS flexible_goals (
  estimated_minutes integer CHECK (estimated_minutes BETWEEN 1 AND 10080),
  created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE flexible_goals ADD COLUMN IF NOT EXISTS paused boolean NOT NULL DEFAULT false;
+ALTER TABLE flexible_goals ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
 CREATE TABLE IF NOT EXISTS flexible_goal_progress (
  goal_id uuid NOT NULL REFERENCES flexible_goals(id) ON DELETE RESTRICT,
  period_start date NOT NULL, completed_count integer NOT NULL DEFAULT 0 CHECK (completed_count BETWEEN 0 AND 100000),
