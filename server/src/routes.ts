@@ -77,10 +77,10 @@ router.put("/time-preferences",async(req,res,next)=>{
 });
 
 router.post("/ai/daily-plan",async(req,res,next)=>{
- const input=z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v),useAI:z.boolean().default(true),notBefore:clock.optional()}).safeParse(req.body);
+ const input=z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v),useAI:z.boolean().default(true),notBefore:clock.optional(),adjust:z.boolean().default(false),delay:z.number().int().min(0).max(720).default(0)}).safeParse(req.body);
  if(!input.success)return res.status(400).json({error:"请选择有效日期"});
  try{
- const {date,useAI,notBefore}=input.data;
+ const {date,useAI,notBefore,adjust,delay}=input.data;
  const now=new Date();
  const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
@@ -93,12 +93,20 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  const m=(s:string)=>Number(s.slice(0,2))*60+Number(s.slice(3));
  const fmt=(n:number)=>String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
  const weekday=new Date(date+"T00:00:00Z").getUTCDay()||7;
- const start=Math.max(m(p.start),notBefore?m(notBefore):0),end=m(p.end),ls=m(p.lunchStart),le=m(p.lunchEnd);
+ const cutoff=now.getHours()*60+now.getMinutes();
+ const previous=adjust?await pool.query("SELECT schedule FROM daily_schedules WHERE date=$1",[date]):null;
+ if(adjust&&(date!==today||!previous?.rows[0]))return res.status(400).json({error:"仅可调整今天已保存的计划"});
+ const old=adjust?scheduleSchema.parse(previous!.rows[0].schedule):null;
+ if(old&&(old.dayStart!==p.start||old.dayEnd!==p.end||old.lunchStart!==p.lunchStart||old.lunchEnd!==p.lunchEnd||!p.workdays.includes(weekday)))return res.status(400).json({error:"时间偏好已变化，无法安全调整原计划"});
+ const locked=old?old.blocks.filter(b=>m(b.start)<=cutoff||b.status==="done"||b.status==="skipped"||b.status==="active"):[];
+ const lockedUsed=locked.reduce((n,b)=>n+m(b.end)-m(b.start),0);
+ if(old){for(let i=tasks.length-1;i>=0;i--){const t=tasks[i];const done=locked.filter(b=>b.taskId===t.id);if(done.some(b=>b.status==="skipped")){tasks.splice(i,1);continue;}const spent=done.reduce((n,b)=>n+(b.actualMinutes??(m(b.end)-m(b.start))),0);const remaining=(t.estimatedMinutes??p.unknown)-spent;if(remaining<=0)tasks.splice(i,1);else t.estimatedMinutes=remaining;}}
+ const start=Math.max(m(p.start),notBefore?m(notBefore):0,adjust?cutoff+delay:0,...locked.map(b=>m(b.end))),end=m(p.end),ls=m(p.lunchStart),le=m(p.lunchEnd);
  const windows=[[start,Math.min(end,ls)],[Math.max(start,le),end]].filter(([a,b])=>a<b);
  if(ls===le){windows.splice(0,windows.length,...(start<end?[[start,end]]:[]));}
  const workday=p.workdays.includes(weekday);
  const available=workday?windows.reduce((s,[a,b])=>s+b-a,0):0;
- const budget=Math.floor(available*(100-p.buffer)/100);
+ const budget=Math.max(0,Math.min(Math.floor(available*(100-p.buffer)/100),old?old.budget-lockedUsed:1440));
  let source="rules",reason=useAI?"AI 未调用：无可安排时间或任务":"已选择基础规则";
  if(useAI&&budget>0&&tasks.length){
  const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
@@ -127,7 +135,7 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  }
  }else reason="AI 未配置，已使用基础规则";
  }
- const blocks:{kind:"task"|"rest";start:string;end:string;taskId?:string;title:string;category?:string;priority?:Candidate["priority"];dueDate?:string|null;estimatedMinutes?:number}[]=[];
+ const blocks:{kind:"task"|"rest";start:string;end:string;taskId?:string;title:string;category?:string;priority?:Candidate["priority"];dueDate?:string|null;estimatedMinutes?:number;status?:"pending"|"active"|"done"|"skipped";actualMinutes?:number}[]=[];
  const unscheduled:{id:string;title:string;minutes:number;reason:string}[]=[];
  let wi=0,cursor=windows[0]?.[0]??end,used=0,streak=0;
  for(const t of tasks){
@@ -144,12 +152,12 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  }
  if(left===0){blocks.push(...trial);wi=w;cursor=c;used=u;streak=f;}else unscheduled.push({id:t.id,title:t.title,minutes:duration,reason:workday?"剩余时间不足":"非工作日"});
  }
- res.json({date,source,reason,workday,available,budget,used,blocks,unscheduled,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd,configured:prefs.rows.length>0});
+ res.json({date,source,reason,workday,available:old?old.available:available,budget:old?lockedUsed+budget:budget,used:used+lockedUsed,blocks:[...locked,...blocks].sort((a,b)=>a.start.localeCompare(b.start)),unscheduled,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd,configured:prefs.rows.length>0});
  }catch(e){next(e);}
 });
 
 const scheduleDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
-const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional()});
+const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional(),status:z.enum(["pending","active","done","skipped"]).optional(),actualMinutes:z.number().int().min(0).max(10080).optional()});
 const scheduleSchema=z.object({date:scheduleDate,source:z.enum(["ai","rules"]),reason:z.string().max(500),workday:z.boolean(),available:z.number().int().min(0).max(1440),budget:z.number().int().min(0).max(1440),used:z.number().int().min(0).max(1440),configured:z.boolean(),dayStart:clock,dayEnd:clock,lunchStart:clock,lunchEnd:clock,blocks:z.array(scheduleBlock).max(1440),unscheduled:z.array(z.object({id:z.string().uuid(),title:z.string().max(240),minutes:z.number().int().positive(),reason:z.string().max(240)})).max(5000)});
 router.get("/daily-schedules/:date",async(req,res,next)=>{
  const d=scheduleDate.safeParse(req.params.date);if(!d.success)return res.status(400).json({error:"日期无效"});
