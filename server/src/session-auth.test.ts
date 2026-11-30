@@ -1,11 +1,14 @@
 import express from "express";
 import { describe,it,expect,beforeAll,afterAll } from "vitest";
 import type { Server } from "node:http";
+import type { SessionStore } from "./session-store.js";
 import { installSessionAuth } from "./session-auth.js";
 describe("production session authentication",()=>{
  const origin="https://dayflow.example",password="test-password-only-123456789";
  let server:Server,base:string,cookie:string;
- beforeAll(async()=>{const app=express();app.use(express.json());installSessionAuth(app,"tester",password,origin);app.get("/api/tasks",(_req,res)=>{res.json({tasks:[]});});await new Promise<void>(resolve=>{server=app.listen(0,"127.0.0.1",()=>resolve());});const addr=server.address();if(!addr||typeof addr==="string")throw Error("No port");base="http://127.0.0.1:"+addr.port;});
+ const rows=new Map<string,{version:string,expiry:Date}>();
+ const store:SessionStore={async valid(hash,version){const row=rows.get(hash);return !!row&&row.version===version&&row.expiry.getTime()>Date.now();},async create(hash,version,expiry,previous){rows.delete(previous);rows.set(hash,{version,expiry});},async revoke(hash){rows.delete(hash);}};
+ beforeAll(async()=>{const app=express();app.use(express.json());installSessionAuth(app,"tester",password,origin,store);app.get("/api/tasks",(_req,res)=>{res.json({tasks:[]});});await new Promise<void>(resolve=>{server=app.listen(0,"127.0.0.1",()=>resolve());});const addr=server.address();if(!addr||typeof addr==="string")throw Error("No port");base="http://127.0.0.1:"+addr.port;});
  afterAll(async()=>{await new Promise<void>(resolve=>server.close(()=>resolve()));});
  const post=(path:string,body:object,site=origin,session="")=>fetch(base+path,{method:"POST",headers:{"Content-Type":"application/json",Origin:site,Cookie:session},body:JSON.stringify(body)});
  it("keeps health public",async()=>{expect((await fetch(base+"/healthz")).status).toBe(200);});
