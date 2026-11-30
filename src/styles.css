@@ -46,3 +46,5 @@ progress{accent-color:var(--accent);height:9px}
 .calendar-nav-button:hover:not(:disabled){background:#d5e6dc;border-color:#416f60;}
 .calendar-nav-button:disabled{opacity:.45;cursor:not-allowed;}
 .calendar-nav-button:focus-visible{outline:2px solid #416f60;outline-offset:3px;}
+
+.auth-page{min-height:100dvh;display:grid;place-items:center;padding:24px;background:#f0f4f1}.auth-card{width:100%;max-width:380px;box-sizing:border-box;background:white;border-radius:20px;padding:28px;color:#263b38;box-shadow:0 8px 32px #263b3814}.auth-card h1{color:#416f60}.auth-card form,.auth-card label:not(.auth-check){display:grid;gap:8px}.auth-card form{gap:16px}.auth-card input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:12px;border:1px solid #c9d6ce;border-radius:8px;font-size:16px}.auth-check{display:flex;align-items:center;gap:8px}.auth-card button,.auth-logout button{background:#416f60;color:white;border:0;border-radius:8px;padding:12px;min-height:44px}.auth-logout{padding:16px}
