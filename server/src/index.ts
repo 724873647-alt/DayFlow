@@ -1,3 +1,4 @@
+import { scryptSync } from "node:crypto";
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
@@ -5,7 +6,7 @@ import { resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { installSessionAuth } from "./session-auth.js";
 import { pool } from "./db.js";
-import { postgresSessionStore } from "./session-store.js";
+import { postgresSessionStore, activateCredentials } from "./session-store.js";
 import { router } from "./routes.js";
 const app=express();
 const production=process.env.NODE_ENV==="production";
@@ -16,7 +17,12 @@ const dist=resolve("dist");
 if(production&&(!process.env.DATABASE_URL||!user||user.includes(":")||password.length<20||!/^https:\/\/[^/]+$/.test(origin)||!existsSync(resolve(dist,"index.html"))))throw Error("Production requires DAYFLOW_USER, DAYFLOW_PASSWORD (20+ characters), HTTPS WEB_ORIGIN and built frontend");
 app.disable("x-powered-by");
 app.use(express.json({limit:"1mb"}));
-if(production)installSessionAuth(app,user,password,origin,postgresSessionStore(pool));
+if(production){
+ if(process.env.RENDER==="true")app.set("trust proxy",1);
+ const fingerprint=scryptSync(JSON.stringify([user,password]),"dayflow-credential-state-v1",32).toString("hex");
+ const generation=await activateCredentials(pool,fingerprint);
+ installSessionAuth(app,user,password,origin,postgresSessionStore(pool),generation);
+}
 else app.use(cors({origin}));
 app.use("/api",router);
 app.use("/api",(_req,res)=>{res.status(404).json({error:"Not found"});});
