@@ -84,11 +84,26 @@ function VoiceInput({disabled,onText}:{disabled:boolean;onText:(text:string)=>vo
  const callback=useRef(onText);callback.current=onText;
  const w=window as unknown as {SpeechRecognition?:new()=>VoiceRecognition;webkitSpeechRecognition?:new()=>VoiceRecognition};
  const Recognition=w.SpeechRecognition??w.webkitSpeechRecognition;
+ const mobile=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+ const fallback="可点击下方输入框，使用手机键盘的麦克风听写。";
  function cancel(){const r=ref.current;ref.current=null;if(r){r.onresult=null;r.onerror=null;r.onend=null;try{r.abort();}catch{}}}
  useEffect(()=>()=>cancel(),[]);
  useEffect(()=>{if(disabled){cancel();setActive(false);}},[disabled]);
- function toggle(){if(ref.current){try{ref.current.stop();}catch{cancel();setActive(false);}return;}if(!Recognition)return;setError("");const r=new Recognition();r.lang="zh-CN";r.continuous=true;r.interimResults=false;ref.current=r;r.onresult=e=>{if(ref.current!==r)return;const parts:string[]=[];for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)parts.push(e.results[i][0].transcript);}if(parts.length)callback.current(parts.join(""));};r.onerror=e=>{if(ref.current!==r)return;setError(e.error==="not-allowed"?"麦克风权限未开启":e.error==="no-speech"?"未检测到语音，请重试":"语音识别不可用，请重试或手动输入");cancel();setActive(false);};r.onend=()=>{if(ref.current===r){ref.current=null;setActive(false);}};try{r.start();setActive(true);}catch{cancel();setActive(false);setError("无法启动语音识别，请检查浏览器和麦克风权限");}}
- return <div style={{display:"flex",alignItems:"center",gap:8,padding:"6px 12px",flexWrap:"wrap"}}><button type="button" className="text-button" style={{display:"inline-flex",alignItems:"center",gap:6,minHeight:44}} disabled={disabled||!Recognition} onClick={toggle} aria-label={active?"停止语音输入":"开始语音输入"} aria-pressed={active}>{active?<Square size={18}/>:<Mic size={18}/>} {active?"停止录音":"语音输入"}</button><small role="status">{error||(!Recognition?"浏览器不支持语音识别，可使用键盘听写":active?"正在听写，停止后可编辑文字":"浏览器语音服务可能联网；识别后手动发送")}</small></div>;
+ function toggle(){
+  if(disabled)return;
+  if(ref.current){try{ref.current.stop();}catch{cancel();setActive(false);setError("停止识别失败，请重试。");}return;}
+  if(!Recognition)return;
+  setError("");
+  try{
+   const r=new Recognition();r.lang="zh-CN";r.continuous=!mobile;r.interimResults=false;ref.current=r;
+   let received=false;
+   r.onresult=e=>{if(ref.current!==r)return;const parts:string[]=[];for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal)parts.push(e.results[i][0].transcript);}const text=parts.join("").trim();if(text){received=true;callback.current(text);}};
+   r.onerror=e=>{if(ref.current!==r)return;const messages:Record<string,string>={"not-allowed":"麦克风或语音识别权限被拒绝，请检查网站及系统权限。","service-not-allowed":"浏览器语音识别服务不允许使用。","network":"浏览器语音服务连接失败，请检查网络。","audio-capture":"无法获取麦克风音频，请检查权限或其他录音应用。","no-speech":"未检测到语音，请重试。","language-not-supported":"浏览器语音服务不支持当前中文识别。","aborted":"语音识别已中断，请重试。"};setError((messages[e.error]??"浏览器语音识别失败。")+"（"+e.error+"）");cancel();setActive(false);};
+   r.onend=()=>{if(ref.current===r){ref.current=null;setActive(false);if(!received)setError("识别已结束，未收到文字，请重试。");}};
+   r.start();setActive(true);
+  }catch(e){cancel();setActive(false);setError("无法启动语音识别"+(e instanceof Error?"（"+e.name+"）":"")+"，请检查浏览器及权限。");}
+ }
+ return <div style={{display:"flex",alignItems:"center",gap:8,padding:"6px 12px",flexWrap:"wrap"}}><button type="button" className="text-button" style={{display:"inline-flex",alignItems:"center",gap:6,minHeight:44}} disabled={disabled||!Recognition} onClick={toggle} aria-label={active?"停止语音输入":"开始语音输入"} aria-pressed={active}>{active?<Square size={18}/>:<Mic size={18}/>} {active?"停止录音":"语音输入"}</button><small role="status">{error||(!Recognition?"浏览器不支持语音识别。":active?"正在听写，停止后可编辑文字":"浏览器语音服务可能联网；识别后手动发送")}{(mobile||error||!Recognition)&&!active&&(" "+fallback)}</small></div>;
 }
 function TaskRow({task,onToggle,onDelete,onEdit}:{task:Task;onToggle:(id:string)=>void;onDelete:(id:string)=>void;onEdit:()=>void}){return <div className={"task-row "+(task.completed?"completed":"")}><button className="check-button" onClick={()=>onToggle(task.id)}>{task.completed?<CheckCircle2 size={20}/>:<Circle size={20}/>}</button><div className="task-info"><button className="text-button" onClick={onEdit} style={{textAlign:"left",padding:0,fontWeight:600}}>{task.title}</button><div><span className={"priority "+task.priority}>{task.priority==="high"?"高优先级":task.priority==="medium"?"中优先级":"低优先级"}</span><span className="task-category">{task.category}</span><span className="task-category">{task.estimatedMinutes==null?"耗时未设置":`预计 ${task.estimatedMinutes} 分钟`}</span></div></div><button className="delete-button" onClick={()=>onDelete(task.id)} aria-label="删除任务"><Trash2 size={16}/></button></div>}
 function Empty({text}:{text:string}){return <div className="empty-inline"><Check size={18}/>{text}</div>}
