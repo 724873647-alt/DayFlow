@@ -4,6 +4,7 @@ const url=process.env.DATABASE_DIRECT_URL||process.env.DATABASE_URL;
 if(process.env.NODE_ENV==="production"&&!process.env.DATABASE_DIRECT_URL)throw Error("DATABASE_DIRECT_URL required for production migration");
 const pool=new Pool({connectionString:url});
 const sql = `CREATE TABLE IF NOT EXISTS auth_sessions (token_hash text PRIMARY KEY, credential_version text NOT NULL, expires_at timestamptz NOT NULL);
+CREATE TABLE IF NOT EXISTS auth_credential_state (id integer PRIMARY KEY CHECK(id=1), fingerprint text NOT NULL, generation text NOT NULL);
 CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS tasks (id uuid PRIMARY KEY, title text NOT NULL, due_date text, priority text NOT NULL DEFAULT 'medium' CHECK (priority IN ('low','medium','high')), completed boolean NOT NULL DEFAULT false, category text NOT NULL DEFAULT '收件箱', created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
