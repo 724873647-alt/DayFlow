@@ -648,6 +648,24 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(capacity.data.days[0].load).toBe(40);
     });
 
+    it("attributes the same completion instant to the correct local capacity date across time zones", async () => {
+      await runMigrations(pool,migrations);
+      const {day,next_day,instant}=(await pool.query(`WITH d AS (SELECT (now() AT TIME ZONE 'UTC')::date+2 AS day)
+        SELECT day::text,(day+1)::text AS next_day,(day+time '23:30') AT TIME ZONE 'UTC' AS instant FROM d`)).rows[0];
+      const t=task({plannedDate:day,estimatedMinutes:60});
+      expect((await request("/tasks","POST",t)).status).toBe(201);
+      await pool.query("UPDATE tasks SET completed=true,completed_at=$2,actual_minutes=25 WHERE id=$1",[t.id,instant]);
+      for(const [timeZone,expected] of [["UTC",[25,0]],["Europe/Amsterdam",[0,25]],["Asia/Shanghai",[0,25]]] as const){
+        const result=await request("/planning/capacity","POST",{start:day,end:next_day,timeZone});
+        expect(result.status).toBe(200);
+        expect(result.data.days.map((d:{date:string})=>d.date)).toEqual([day,next_day]);
+        expect(result.data.days.map((d:{load:number})=>d.load)).toEqual(expected);
+      }
+      const saved=(await request("/tasks")).data.tasks.find((item:{id:string})=>item.id===t.id);
+      expect(saved.plannedDate).toBe(day);
+      expect(Date.parse(saved.completedAt)).toBe(instant.getTime());
+    });
+
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
       await runMigrations(pool, migrations);
       const t = task({ plannedDate: date });
