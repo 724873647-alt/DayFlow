@@ -1,3 +1,4 @@
+import { selectTasks } from "./task-list";
 import { FlexibleGoals } from "./FlexibleGoals";
 import { ProjectsView } from "./ProjectsView";
 import { CategoryOptions, ClassificationFields, TaxonomyManager, createTag, emptyTaxonomy, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
@@ -92,20 +93,7 @@ export default function App(){
  const progress=tasks.length?Math.round(done/tasks.length*100):0;
  const [taskScope,setTaskScope]=useState<"all"|"today"|"unscheduled">("all");
  const todayForTasks=localDay(new Date());
- const visible=useMemo(()=>tasks.filter(t=>
-  t.title.toLowerCase().includes(query.toLowerCase()) &&
-  (!categoryFilter || t.categoryId===categoryFilter) &&
-  (!tagFilter || t.tagIds?.includes(tagFilter)) &&
-  (taskScope==="all" || (taskScope==="today" ? t.plannedDate===todayForTasks || t.dueDate?.slice(0,10)===todayForTasks || (!!t.completedAt && localDay(new Date(t.completedAt))===todayForTasks && t.completed) : !t.completed&&!t.plannedDate))
- ).sort((a,b)=>{
-  if(a.completed!==b.completed)return Number(a.completed)-Number(b.completed);
-  if(a.completed)return (b.completedAt??"").localeCompare(a.completedAt??"")||b.createdAt.localeCompare(a.createdAt)||a.id.localeCompare(b.id);
-  const overdue=(t:Task)=>!!t.dueDate&&t.dueDate.slice(0,10)<todayForTasks;
-  const priorityRank={high:0,medium:1,low:2};
-  return Number(overdue(b))-Number(overdue(a))||priorityRank[a.priority]-priorityRank[b.priority]||
-   (a.dueDate?.slice(0,10)??"9999").localeCompare(b.dueDate?.slice(0,10)??"9999")||
-   (a.plannedDate??"9999").localeCompare(b.plannedDate??"9999")||a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id);
- }),[tasks,query,categoryFilter,tagFilter,todayForTasks,taskScope]);
+ const visible=useMemo(()=>selectTasks(tasks,query,categoryFilter,tagFilter,todayForTasks,taskScope),[tasks,query,categoryFilter,tagFilter,todayForTasks,taskScope]);
  async function patchTask(id:string,patch:Record<string,unknown>){const r=await fetch(API+"/lightweight-tasks/"+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(patch)});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");setTasks(old=>old.map(t=>t.id===id?d.task:t));}
  async function addTask(){const title=draft.trim();if(!title||creating||tagPending)return;setCreateError("");const minutes=newMinutes===""?null:Number(newMinutes);if(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>10080)){setNotice("预计耗时须为1至10080分钟");return;}if(kind==="flexible"){if(!online||!Number.isInteger(Number(target))||Number(target)<1||Number(target)>1000)return;setCreating(true);try{const r=await fetch(API+"/flexible-goals",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...newClassification,id:crypto.randomUUID(),title,cycle,targetCount:Number(target),repeat:repeatGoal,estimatedMinutes:minutes,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});if(!r.ok)throw Error();setGoalVersion(v=>v+1);setNewClassification({});setDraft("");setNewMinutes("");setNewPlanned("");setNewDue("");setShowAdd(false);setTab("plan");}catch{setNotice("灵活任务创建失败，请检查后重试");}finally{setCreating(false);}return;}let task:Task={...newClassification,id:crypto.randomUUID(),title,dueDate:newDue||null,plannedDate:newPlanned||null,estimatedMinutes:minutes,priority,completed:false,category:"收件箱",createdAt:new Date().toISOString()};if(online){setCreating(true);try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});const result=await r.json();if(!r.ok)throw Error(result.error||"创建失败，请重试");task=result.task;}catch(error){setCreateError(error instanceof Error?error.message:"创建失败，请重试");return;}finally{setCreating(false);}}setTasks(old=>[task,...old]);setNewClassification({});setDraft("");setNewPlanned("");setNewDue("");setNewMinutes("");setShowAdd(false);}
  async function toggle(id:string){const t=tasks.find(t=>t.id===id);if(!t)return;if(online){try{await patchTask(id,{status:t.completed?"pending":"done"});}catch{setNotice("任务状态保存失败");}}else setTasks(old=>old.map(x=>x.id===id?{...x,completed:!x.completed,inProgress:false}:x));}
