@@ -598,8 +598,9 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id);
  if(!id.success)return res.status(400).json({error:"项目编号无效"});
  try{
- const q=await pool.query('SELECT target_date FROM personal_projects WHERE id=$1 AND deleted_at IS NULL',[id.data]);
+ const q=await pool.query('SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL',[id.data]);
  if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
+ if(q.rows[0].status!=="active")return res.status(409).json({error:"请先恢复项目为进行中，再生成规划"});
  const target=scheduleDate.safeParse(q.rows[0].target_date);
  if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
  const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[id.data]);
@@ -616,7 +617,8 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(moves.data.some(m=>m.to<today))return res.status(400).json({error:"不能应用过去日期"});
  try{const c=await pool.connect();try{await c.query("BEGIN");
- const p=await c.query("SELECT target_date FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id.data]);
+ const p=await c.query("SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id.data]);
+ if(p.rows[0]?.status!=="active"){await c.query("ROLLBACK");return res.status(409).json({error:"项目已暂停、完成或删除，请重新生成建议"});}
  const target=scheduleDate.safeParse(p.rows[0]?.target_date);
  const projectTasks=await c.query('SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress",deleted_at FROM tasks WHERE project_id=$1 ORDER BY id FOR UPDATE',[id.data]);
  const activeTasks=projectTasks.rows.filter(row=>row.deleted_at===null);
