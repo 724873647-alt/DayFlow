@@ -602,6 +602,52 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(await load()).toBe(20);
     });
 
+    it("revokes a previous-day completion without changing the planned date", async () => {
+      await runMigrations(pool,migrations);
+      const t=task({plannedDate:date,estimatedMinutes:60});
+      expect((await request("/tasks","POST",t)).status).toBe(201);
+      await pool.query("UPDATE tasks SET completed=true,completed_at=clock_timestamp()-interval '2 days',actual_minutes=25 WHERE id=$1",[t.id]);
+      const path="/lightweight-tasks/"+t.id;
+      const undo=await request(path,"PATCH",{status:"pending"});
+      expect(undo.status).toBe(200);
+      expect(undo.data.task).toMatchObject({completed:false,completedAt:null,plannedDate:date});
+      const again=await request(path,"PATCH",{status:"done"});
+      expect(again.status).toBe(200);
+      expect(again.data.task).toMatchObject({completed:true,plannedDate:date});
+      const history=(await pool.query("SELECT completed_at,revoked_at FROM task_completion_history WHERE task_id=$1 ORDER BY id",[t.id])).rows;
+      expect(history).toHaveLength(2);
+      expect(history[0].revoked_at).toBeInstanceOf(Date);
+      expect(history[1].revoked_at).toBeNull();
+      expect(history[1].completed_at.getTime()-history[0].completed_at.getTime()).toBeGreaterThan(86400000);
+    });
+
+    it("rolls back project scheduling when shared capacity is exceeded", async () => {
+      await runMigrations(pool,migrations);
+      expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30})).status).toBe(200);
+      const fixed=task({plannedDate:date,estimatedMinutes:50}), child=task({plannedDate:null,estimatedMinutes:30,dueDate:date});
+      expect((await request("/tasks","POST",fixed)).status).toBe(201);
+      const id=randomUUID(), path="/projects/"+id;
+      expect((await request("/projects","POST",{id,title:"Capacity conflict",targetDate:date,tasks:[child]})).status).toBe(201);
+      const moves={timeZone:"UTC",moves:[{id:child.id,from:null,to:date}]};
+      expect((await request(path+"/plan/apply","POST",moves)).status).toBe(409);
+      expect((await request(path)).data.tasks[0].plannedDate).toBeNull();
+      expect((await request("/tasks/"+fixed.id,"DELETE")).status).toBe(204);
+      expect((await request(path+"/plan/apply","POST",moves)).status).toBe(200);
+      expect((await request(path)).data.tasks[0].plannedDate).toBe(date);
+    });
+
+    it("serializes competing automatic moves against shared capacity", async () => {
+      await runMigrations(pool,migrations);
+      expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30})).status).toBe(200);
+      const a=task({plannedDate:null,estimatedMinutes:40,dueDate:date}), b=task({plannedDate:null,estimatedMinutes:40,dueDate:date});
+      for(const t of [a,b])expect((await request("/tasks","POST",t)).status).toBe(201);
+      const results=await Promise.all([a,b].map(t=>request("/planning/apply","POST",{timeZone:"UTC",moves:[{id:t.id,from:null,to:date}]})));
+      expect(results.map(r=>r.status).sort()).toEqual([200,409]);
+      const capacity=await request("/planning/capacity","POST",{start:date,end:date,timeZone:"UTC"});
+      expect(capacity.status).toBe(200);
+      expect(capacity.data.days[0].load).toBe(40);
+    });
+
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
       await runMigrations(pool, migrations);
       const t = task({ plannedDate: date });
