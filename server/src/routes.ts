@@ -1,25 +1,41 @@
 import { backwardPlan } from "./project-planning.js";
 import { searchWeb } from "./web-search.js";
 import { Router } from "express";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool } from "./db.js";
+import { inTransaction, replaceTaskTags, taskTaxonomyFields, taxonomyErrorHandler, taxonomyRouter } from "./task-taxonomy.js";
 export const router = Router();
+router.use(taxonomyRouter);
 const minutesSchema=z.number().int().min(1).max(10080).nullable().optional();
-const taskFields = z.object({ title:z.string().trim().min(1).max(240), dueDate:z.string().nullable().optional(), priority:z.enum(["low","medium","high"]), completed:z.boolean(), category:z.string().max(80), estimatedMinutes:minutesSchema });
+const taskFields = z.object({ title:z.string().trim().min(1).max(240), dueDate:z.string().nullable().optional(), priority:z.enum(["low","medium","high"]), completed:z.boolean(), category:z.string().max(80), estimatedMinutes:minutesSchema, ...taskTaxonomyFields });
 const taskSchema = taskFields.extend({ id:z.string().uuid(), priority:taskFields.shape.priority.default("medium"), completed:taskFields.shape.completed.default(false), category:taskFields.shape.category.default("收件箱"), createdAt:z.string().optional() });
 const taskPatch = taskFields.partial();
 router.get("/health", async (_req,res)=>{ try { await pool.query("SELECT 1"); res.json({status:"ok",database:"connected"}); } catch { res.status(503).json({status:"error",database:"unavailable"}); } });
-const taskColumns = 'id,title,due_date AS "dueDate",priority,completed,category,estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt"';
-const insertTask = `INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,estimated_minutes,planned_date,completed_at)
- VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),$8,$9,CASE WHEN $5 THEN clock_timestamp() END)
- RETURNING ${taskColumns}`;
+const categoryName = "(SELECT name FROM categories WHERE id=tasks.category_id) AS category";
+const taskColumns = `id,title,due_date AS "dueDate",priority,completed,${categoryName},category_id AS "categoryId",
+ ARRAY(SELECT tag_id FROM task_tags WHERE task_id=tasks.id ORDER BY tag_id) AS "tagIds",
+ estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",
+ in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt"`;
+
+async function createTask(client: PoolClient, task: z.infer<typeof taskSchema>, plannedDate: string | null) {
+  await client.query(`INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,estimated_minutes,planned_date,completed_at,category_id)
+    VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),$8,$9,CASE WHEN $5 THEN clock_timestamp() END,$10)`,
+    [task.id,task.title,task.dueDate??null,task.priority,task.completed,task.category,task.createdAt??null,task.estimatedMinutes??null,plannedDate,task.categoryId??null]);
+  if (task.tagIds) await replaceTaskTags(client, task.id, task.tagIds);
+  return (await client.query(`SELECT ${taskColumns} FROM tasks WHERE id=$1`, [task.id])).rows[0];
+}
 // Evaluate the transition against the row obtained by UPDATE, including after a concurrent writer.
 const completionTime = (completed: string) => `CASE WHEN (${completed}) IS NULL THEN completed_at
  WHEN NOT (${completed}) THEN NULL WHEN completed THEN completed_at ELSE clock_timestamp() END`;
 
-router.get("/tasks", async (_req,res,next)=>{
+router.get("/tasks", async (req,res,next)=>{
  try {
-  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL ORDER BY created_at DESC`);
+  const { categoryId, tagId } = z.object({ categoryId: z.string().uuid().optional(), tagId: z.string().uuid().optional() }).parse(req.query);
+  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL
+    AND ($1::uuid IS NULL OR category_id=$1 OR category_id IN (SELECT id FROM categories WHERE parent_id=$1))
+    AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM task_tags WHERE task_id=tasks.id AND tag_id=$2))
+    ORDER BY created_at DESC`, [categoryId??null,tagId??null]);
   res.json({tasks:q.rows});
  } catch(e){next(e);}
 });
@@ -32,22 +48,28 @@ router.get("/tasks/deleted", async (_req,res,next)=>{
 router.post("/tasks", async (req,res,next)=>{
  try {
   const t=taskSchema.extend({plannedDate:draftSchema.shape.dueDate.optional(),dueDate:draftSchema.shape.dueDate.optional()}).parse(req.body);
-  const q=await pool.query(insertTask,[t.id,t.title,t.dueDate??null,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null,t.plannedDate??null]);
-  res.status(201).json({task:q.rows[0]});
+  const task=await inTransaction(client=>createTask(client,t,t.plannedDate??null));
+  res.status(201).json({task});
  } catch(e){next(e);}
 });
 router.patch("/tasks/:id", async (req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
   const t=taskPatch.parse(req.body);
-  const q=await pool.query(`UPDATE tasks SET title=COALESCE($2,title),
+  const found=await inTransaction(async client=>{
+   const q=await client.query(`UPDATE tasks SET title=COALESCE($2,title),
    due_date=CASE WHEN $3 THEN $4 ELSE due_date END,priority=COALESCE($5,priority),
    completed=COALESCE($6::boolean,completed),completed_at=${completionTime('$6::boolean')},
-   in_progress=CASE WHEN $6 THEN false ELSE in_progress END,category=COALESCE($7,category),
+   in_progress=CASE WHEN $6 THEN false ELSE in_progress END,
+   category=CASE WHEN $10::uuid IS NULL THEN COALESCE($7,category) ELSE category END,
+   category_id=COALESCE($10,category_id),
    estimated_minutes=CASE WHEN $8 THEN $9 ELSE estimated_minutes END,updated_at=now()
    WHERE id=$1 AND deleted_at IS NULL`,
-   [id,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.priority??null,t.completed??null,t.category??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null]);
-  if(!q.rowCount)return res.status(404).json({error:"Task not found"});
+   [id,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.priority??null,t.completed??null,t.category??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.categoryId??null]);
+   if(q.rowCount && t.tagIds) await replaceTaskTags(client,id,t.tagIds);
+   return q.rowCount;
+  });
+  if(!found)return res.status(404).json({error:"Task not found"});
   res.json({ok:true});
  } catch(e){next(e);}
 });
@@ -108,13 +130,11 @@ router.post("/ai/task-breakdown",async(req,res)=>{
 router.post("/tasks/batch",async(req,res,next)=>{
  try{
  const list=z.array(taskSchema.extend({dueDate:draftSchema.shape.dueDate,category:draftSchema.shape.category})).min(1).max(10).parse(req.body?.tasks);
- const client=await pool.connect();
- const tasks=[];
- try{
- await client.query("BEGIN");
- for(const t of list) tasks.push((await client.query(insertTask,[t.id,t.title,t.dueDate,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null,null])).rows[0]);
- await client.query("COMMIT");
- }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+ const tasks=await inTransaction(async client=>{
+   const created=[];
+   for(const task of list) created.push(await createTask(client,task,null));
+   return created;
+ });
  res.status(201).json({tasks});
  }catch(e){next(e);}
 });
@@ -146,7 +166,7 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
  const prefs=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(prefs.rows[0]?.preferences??defaultPreferences);
- const q=await pool.query('SELECT id,title,category,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE deleted_at IS NULL AND completed=false ORDER BY created_at,id');
+ const q=await pool.query(`SELECT id,title,${categoryName},due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE deleted_at IS NULL AND completed=false ORDER BY created_at,id`);
  type Candidate={id:string;title:string;category:string;dueDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null};
  const rank={high:0,medium:1,low:2};
  const tasks=(q.rows as Candidate[]).sort((a,b)=>Number(!(a.dueDate&&a.dueDate<=date))-Number(!(b.dueDate&&b.dueDate<=date))||rank[a.priority]-rank[b.priority]||(a.dueDate??"9999").localeCompare(b.dueDate??"9999"));
@@ -274,22 +294,27 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
 const capacitySchema=z.object({minutes:z.array(z.number().int().min(0).max(1440)).length(7),buffer:z.number().int().min(0).max(90),unknown:z.number().int().min(1).max(480)});
 router.get("/capacity-preferences",async(_req,res,next)=>{try{const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");res.json({preferences:capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30})});}catch(e){next(e);}});
 router.put("/capacity-preferences",async(req,res,next)=>{const p=capacitySchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:"容量设置无效"});try{await pool.query("INSERT INTO capacity_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences",[JSON.stringify(p.data)]);res.json({preferences:p.data});}catch(e){next(e);}});
-const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema});
+const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema,...taskTaxonomyFields});
 router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id),p=lightweightPatch.safeParse(req.body);
  if(!id.success||!p.success)return res.status(400).json({error:"任务数据无效"});
  try {
   const t=p.data;
-  const q=await pool.query(`UPDATE tasks SET planned_date=CASE WHEN $2 THEN $3 ELSE planned_date END,
+  const task=await inTransaction(async client=>{
+   const q=await client.query(`UPDATE tasks SET planned_date=CASE WHEN $2 THEN $3 ELSE planned_date END,
    priority=COALESCE($4,priority),completed=COALESCE($5::text='done',completed),
    completed_at=${completionTime("$5::text='done'")},
    in_progress=COALESCE($5::text='active',in_progress),
    estimated_minutes=CASE WHEN $6 THEN $7 ELSE estimated_minutes END,title=COALESCE($8,title),
-   due_date=CASE WHEN $9 THEN $10 ELSE due_date END,updated_at=now()
-   WHERE id=$1 AND deleted_at IS NULL RETURNING ${taskColumns}`,
-   [id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null]);
-  if(!q.rowCount)return res.status(404).json({error:"任务不存在"});
-  res.json({task:q.rows[0]});
+   due_date=CASE WHEN $9 THEN $10 ELSE due_date END,category_id=COALESCE($11,category_id),updated_at=now()
+   WHERE id=$1 AND deleted_at IS NULL`,
+   [id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.categoryId??null]);
+   if(!q.rowCount) return null;
+   if(t.tagIds) await replaceTaskTags(client,id.data,t.tagIds);
+   return (await client.query(`SELECT ${taskColumns} FROM tasks WHERE id=$1`,[id.data])).rows[0];
+  });
+  if(!task)return res.status(404).json({error:"任务不存在"});
+  res.json({task});
  } catch(e){next(e);}
 });
 
@@ -370,7 +395,7 @@ router.post("/ai/secretary",async(req,res)=>{
 
 const projectInput=z.object({id:z.string().uuid(),title:z.string().trim().min(1).max(240),goal:z.string().trim().min(1).max(12000),targetDate:draftSchema.shape.dueDate,conversation:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().max(12000)})).max(24),sources:z.array(z.object({title:z.string().max(300),url:z.string().url().refine(v=>/^https?:\/\//i.test(v)),retrievedAt:z.string().datetime()})).max(100),tasks:z.array(draftSchema.extend({id:z.string().uuid(),dependsOn:z.array(z.string().uuid()).max(9).default([]),waitDays:z.number().int().min(0).max(365).default(0)})).max(10)}).refine(v=>new Set(v.tasks.map(t=>t.id)).size===v.tasks.length&&v.conversation.reduce((n,m)=>n+m.content.length,0)<=48000);
 router.get("/projects",async(_req,res,next)=>{try{const q=await pool.query('SELECT p.id,p.title,p.goal,p.target_date AS "targetDate",p.created_at AS "createdAt",count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.deleted_at IS NULL GROUP BY p.id ORDER BY p.created_at DESC');res.json({projects:q.rows});}catch(e){next(e);}});
-router.get("/projects/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"项目编号无效"});try{const q=await pool.query('SELECT id,title,goal,target_date AS "targetDate",conversation,sources FROM personal_projects WHERE id=$1',[id.data]);if(!q.rowCount)return res.status(404).json({error:"项目不存在"});const t=await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,completed,in_progress AS "inProgress",category,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL ORDER BY created_at,id',[id.data]);res.json({project:q.rows[0],tasks:t.rows});}catch(e){next(e);}});
+router.get("/projects/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"项目编号无效"});try{const q=await pool.query('SELECT id,title,goal,target_date AS "targetDate",conversation,sources FROM personal_projects WHERE id=$1',[id.data]);if(!q.rowCount)return res.status(404).json({error:"项目不存在"});const t=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE project_id=$1 AND deleted_at IS NULL ORDER BY created_at,id`,[id.data]);res.json({project:q.rows[0],tasks:t.rows});}catch(e){next(e);}});
 router.post("/projects",async(req,res,next)=>{const p=projectInput.safeParse(req.body);if(!p.success)return res.status(400).json({error:"项目数据无效"});const v=p.data;try{backwardPlan(v.tasks.map(t=>({...t,dueDate:t.dueDate??null})),v.targetDate??"2099-12-31","2000-01-01");}catch{return res.status(400).json({error:"项目任务依赖无效或缺少前置任务"});}try{const c=await pool.connect();try{await c.query("BEGIN");await c.query("INSERT INTO personal_projects(id,title,goal,target_date,conversation,sources) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[v.id,v.title,v.goal,v.targetDate,JSON.stringify(v.conversation),JSON.stringify(v.sources)]);for(const t of v.tasks)await c.query("INSERT INTO tasks(id,title,due_date,priority,category,estimated_minutes,project_id,depends_on,wait_days) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[t.id,t.title,t.dueDate,t.priority,t.category,t.estimatedMinutes??null,v.id,t.dependsOn,t.waitDays]);await c.query("COMMIT");res.status(201).json({id:v.id});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}});
 
 router.post("/projects/:id/plan",async(req,res,next)=>{
@@ -421,3 +446,4 @@ router.patch("/flexible-goals/:id",async(req,res,next)=>{const id=z.string().uui
 router.delete("/flexible-goals/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"目标编号无效"});try{const q=await pool.query("UPDATE flexible_goals SET archived=true WHERE id=$1 AND NOT archived RETURNING id",[id.data]);if(!q.rowCount)return res.status(404).json({error:"目标不存在"});res.json({ok:true});}catch(e){next(e);}});
 router.post("/flexible-goals/:id/progress",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id),p=z.object({delta:z.union([z.literal(1),z.literal(-1)]),periodStart:scheduleDate}).safeParse(req.body);if(!id.success||!p.success)return res.status(400).json({error:"进度数据无效"});try{const c=await pool.connect();try{await c.query("BEGIN");const q=await c.query(`SELECT ${flexiblePeriodSQL}::text AS period,repeat_goal,CASE cycle WHEN 'day' THEN start_date WHEN 'week' THEN date_trunc('week',start_date::timestamp)::date ELSE date_trunc('month',start_date::timestamp)::date END::text AS first FROM flexible_goals WHERE id=$2 AND NOT paused AND NOT archived AND start_date<=$1::date FOR UPDATE`,[flexibleToday(),id.data]);const g=q.rows[0];if(!g||(!g.repeat_goal&&g.first!==g.period)||g.period!==p.data.periodStart){await c.query("ROLLBACK");return res.status(409).json({error:"目标不存在或周期已变化，请刷新"});}const v=await c.query("INSERT INTO flexible_goal_progress(goal_id,period_start,completed_count) VALUES($1,$2,GREATEST(0,$3::integer)) ON CONFLICT(goal_id,period_start) DO UPDATE SET completed_count=LEAST(100000,GREATEST(0,flexible_goal_progress.completed_count+$3::integer)) RETURNING completed_count AS \"completedCount\"",[id.data,g.period,p.data.delta]);await c.query("COMMIT");res.json(v.rows[0]);}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}});
 router.get("/flexible-goals/:id/history",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"目标编号无效"});try{const q=await pool.query('SELECT period_start::text AS "periodStart",completed_count AS "completedCount" FROM flexible_goal_progress WHERE goal_id=$1 ORDER BY period_start DESC LIMIT 100',[id.data]);res.json({history:q.rows});}catch(e){next(e);}});
+router.use(taxonomyErrorHandler);

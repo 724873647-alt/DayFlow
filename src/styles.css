@@ -48,3 +48,39 @@ progress{accent-color:var(--accent);height:9px}
 .calendar-nav-button:focus-visible{outline:2px solid #416f60;outline-offset:3px;}
 
 .auth-page{min-height:100dvh;display:grid;place-items:center;padding:24px;background:#f0f4f1}.auth-card{width:100%;max-width:380px;box-sizing:border-box;background:white;border-radius:20px;padding:28px;color:#263b38;box-shadow:0 8px 32px #263b3814}.auth-card h1{color:#416f60}.auth-card form,.auth-card label:not(.auth-check){display:grid;gap:8px}.auth-card form{gap:16px}.auth-card input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:12px;border:1px solid #c9d6ce;border-radius:8px;font-size:16px}.auth-check{display:flex;align-items:center;gap:8px}.auth-card button,.auth-logout button{background:#416f60;color:white;border:0;border-radius:8px;padding:12px;min-height:44px}.auth-logout{padding:16px}
+
+.taxonomy-filters,.taxonomy-manager form,.taxonomy-item {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.taxonomy-filters { margin-bottom:14px }
+.taxonomy-filters select,.taxonomy-manager input,.taxonomy-manager select,.modal label>select {
+  max-width:100%;
+  min-height:40px;
+  padding:8px 10px;
+  border:1px solid #cbd8d0;
+  border-radius:8px;
+  background:#fff;
+  color:#263b38;
+  font:inherit;
+}
+.modal label>select { display:block; width:100%; margin-top:6px }
+.taxonomy-modal { max-height:85vh; overflow:auto }
+.taxonomy-manager {
+  background:#fff;
+  border:1px solid #e4ebe6;
+  border-radius:12px;
+  padding:16px;
+  margin-bottom:14px;
+}
+.taxonomy-manager h2 { margin-top:0 }
+.taxonomy-manager form { margin-bottom:8px }
+.taxonomy-item { min-height:38px; overflow-wrap:anywhere }
+.taxonomy-item button,.taxonomy-filters button { min-height:40px; font-size:13px }
+.taxonomy-children { margin-inline-start:20px }
+.task-tags summary { cursor:pointer; font-size:13px; padding:8px 0 }
+.tax-tag-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 8px }
+.modal .tax-tag-options label { display:flex; align-items:center; gap:5px; margin:0; min-height:32px }
+.task-info>div { flex-wrap:wrap }

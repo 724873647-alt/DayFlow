@@ -39,4 +39,82 @@ CREATE TABLE IF NOT EXISTS daily_schedules (date text PRIMARY KEY, schedule json
   { version: 5, name: 'task-lifecycle', sql: `ALTER TABLE tasks
  ADD COLUMN completed_at timestamptz,
  ADD COLUMN deleted_at timestamptz;` },
+  { version: 6, name: 'task-categories-and-tags', sql: `
+CREATE TABLE categories (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ name text NOT NULL,
+ parent_id uuid REFERENCES categories(id) ON DELETE RESTRICT,
+ legacy_name text UNIQUE,
+ is_inbox boolean NOT NULL DEFAULT false,
+ archived_at timestamptz
+);
+CREATE UNIQUE INDEX categories_root_name_idx ON categories(name) WHERE parent_id IS NULL;
+CREATE UNIQUE INDEX categories_child_name_idx ON categories(parent_id,name) WHERE parent_id IS NOT NULL;
+CREATE UNIQUE INDEX categories_inbox_idx ON categories(is_inbox) WHERE is_inbox;
+INSERT INTO categories(name,legacy_name,is_inbox)
+ VALUES ('收件箱','收件箱',true),('工作','工作',false),('生活','生活',false);
+INSERT INTO categories(name,parent_id,legacy_name)
+ SELECT seed.name,c.id,seed.name FROM (VALUES
+ ('工作','主业'),('工作','兼职'),('工作','创业与商业'),('工作','职业发展'),('工作','财务管理'),
+ ('生活','家庭事务'),('生活','个人成长'),('生活','个人健康'),('生活','个人护理'),
+ ('生活','学习与阅读'),('生活','社交关系'),('生活','家务管理'),('生活','休闲与旅行')
+ ) AS seed(parent,name) JOIN categories c ON c.legacy_name=seed.parent;
+INSERT INTO categories(name,legacy_name)
+ SELECT DISTINCT category,category FROM tasks
+ WHERE NOT EXISTS (SELECT 1 FROM categories c WHERE c.legacy_name=tasks.category);
+ALTER TABLE tasks ADD COLUMN category_id uuid REFERENCES categories(id) ON DELETE RESTRICT;
+UPDATE tasks t SET category_id=c.id FROM categories c WHERE c.legacy_name=t.category;
+ALTER TABLE tasks ALTER COLUMN category_id SET NOT NULL;
+CREATE INDEX tasks_category_id_idx ON tasks(category_id);
+
+CREATE TABLE tags (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ name text NOT NULL,
+ archived_at timestamptz
+);
+CREATE UNIQUE INDEX tags_name_idx ON tags(lower(name));
+INSERT INTO tags(name) VALUES
+ ('自我成长'),('知识学习'),('技能提升'),('阅读'),('长期投资自己'),('主动收入'),
+ ('时间换收入'),('被动收入建设'),('职业发展'),('个人健康'),('运动健身'),
+ ('身体健康'),('心理健康'),('休息恢复'),('个人护理'),('皮肤护理'),('个人形象'),
+ ('生活习惯'),('家庭责任'),('亲友关系'),('社交关系'),('旅行体验'),('休闲娱乐'),('兴趣爱好');
+CREATE TABLE task_tags (
+ task_id uuid NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+ tag_id uuid NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+ PRIMARY KEY(task_id,tag_id)
+);
+CREATE INDEX task_tags_tag_id_idx ON task_tags(tag_id,task_id);
+
+CREATE FUNCTION assign_task_category() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE selected categories%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.category_id IS NOT DISTINCT FROM OLD.category_id
+    AND NEW.category IS NOT DISTINCT FROM OLD.category THEN
+  RETURN NEW;
+ END IF;
+ PERFORM pg_advisory_xact_lock(628031,6);
+ IF NEW.category_id IS NULL OR
+    (TG_OP='UPDATE' AND NEW.category_id=OLD.category_id AND NEW.category IS DISTINCT FROM OLD.category) THEN
+  SELECT * INTO selected FROM categories
+   WHERE legacy_name=NEW.category OR (parent_id IS NULL AND name=NEW.category)
+   ORDER BY (legacy_name IS NOT DISTINCT FROM NEW.category) DESC LIMIT 1;
+  IF NOT FOUND THEN
+   INSERT INTO categories(name,legacy_name) VALUES(NEW.category,NEW.category) RETURNING * INTO selected;
+  ELSIF selected.archived_at IS NOT NULL THEN
+   RAISE EXCEPTION 'Category is archived' USING ERRCODE='DF001';
+  END IF;
+  NEW.category_id=selected.id;
+ ELSE
+  SELECT * INTO selected FROM categories WHERE id=NEW.category_id AND archived_at IS NULL;
+  IF NOT FOUND THEN
+   RAISE EXCEPTION 'Category does not exist or is archived' USING ERRCODE='DF001';
+  END IF;
+  NEW.category=selected.name;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER tasks_assign_category BEFORE INSERT OR UPDATE OF category,category_id ON tasks
+ FOR EACH ROW EXECUTE FUNCTION assign_task_category();
+` },
 ];

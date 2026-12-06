@@ -40,19 +40,19 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     }
   });
 
-  it("installs all eleven original tables and records each version only once", async () => {
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5]);
+  it("installs the original tables and taxonomy tables and records each version only once", async () => {
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6]);
     const { rows } = await pool.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename",
     );
     expect(rows.map(row => row.tablename)).toEqual([
-      "auth_credential_state", "auth_sessions", "capacity_preferences", "daily_schedules",
+      "auth_credential_state", "auth_sessions", "capacity_preferences", "categories", "daily_schedules",
       "dayflow_schema_migrations", "flexible_goal_progress", "flexible_goals", "personal_projects",
-      "plans", "reflections", "tasks", "time_preferences",
+      "plans", "reflections", "tags", "task_tags", "tasks", "time_preferences",
     ]);
     const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
     const first = (await pool.query(history)).rows;
-    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
     for (const row of first) {
       expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
       expect(row.applied_at).toBeInstanceOf(Date);
@@ -69,7 +69,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     const sessions = postgresSessionStore(pool);
     await sessions.create("legacy-token-hash", generation, new Date(Date.now() + 60_000), "");
 
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6]);
     expect((await pool.query("SELECT title, estimated_minutes FROM tasks WHERE id = $1", [taskId])).rows)
       .toEqual([{ title: "legacy", estimated_minutes: 30 }]);
     expect(await activateCredentials(pool, "legacy-fingerprint")).toBe(generation);
@@ -82,7 +82,38 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     await expect(runMigrations(pool, invalid)).rejects.toThrow("Migration 3 (broken) failed");
     expect((await pool.query("SELECT to_regclass('tasks') AS tasks")).rows[0].tasks).toBeNull();
     expect((await pool.query("SELECT version FROM dayflow_schema_migrations")).rows).toEqual([{ version: 1 }]);
-    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5]);
+    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5, 6]);
+  });
+
+  it("upgrades version 5 and preserves legacy names, IDs and history while seeding the complete taxonomy", async () => {
+    await runMigrations(pool, migrations.slice(0, 5));
+    const historySql = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
+    const history = (await pool.query(historySql)).rows;
+    const rows = ["收件箱", "工作", "主业", "旧分类", "Legacy", "legacy", ""].map(category => ({ id: randomUUID(), category }));
+    for (const row of rows) {
+      await pool.query(`INSERT INTO tasks(id,title,category,completed,completed_at,deleted_at,updated_at)
+        VALUES($1,'历史任务',$2,true,'2025-01-01','2025-01-02','2025-01-03')`, [row.id, row.category]);
+    }
+    const taskSql = "SELECT id,title,category,completed,completed_at,deleted_at,created_at,updated_at FROM tasks ORDER BY id";
+    const originalTasks = (await pool.query(taskSql)).rows;
+    expect(await runMigrations(pool, migrations)).toEqual([6]);
+    expect((await pool.query(taskSql)).rows).toEqual(originalTasks);
+    expect((await pool.query(historySql)).rows.slice(0, 5)).toEqual(history);
+    expect(await runMigrations(pool, migrations)).toEqual([]);
+    expect((await pool.query("SELECT c.name FROM tasks t JOIN categories c ON c.id=t.category_id")).rows
+      .map(row => row.name).sort()).toEqual(rows.map(row => row.category).sort());
+    const hierarchy = (await pool.query(`SELECT p.name AS parent,c.name FROM categories c JOIN categories p ON p.id=c.parent_id`)).rows;
+    expect(hierarchy.filter(row => row.parent === "工作").map(row => row.name).sort()).toEqual(
+      ["主业", "兼职", "创业与商业", "职业发展", "财务管理"].sort(),
+    );
+    expect(hierarchy.filter(row => row.parent === "生活").map(row => row.name).sort()).toEqual(
+      ["家庭事务", "个人成长", "个人健康", "个人护理", "学习与阅读", "社交关系", "家务管理", "休闲与旅行"].sort(),
+    );
+    expect((await pool.query("SELECT name FROM tags")).rows.map(row => row.name).sort()).toEqual([
+      "自我成长", "知识学习", "技能提升", "阅读", "长期投资自己", "主动收入", "时间换收入", "被动收入建设",
+      "职业发展", "个人健康", "运动健身", "身体健康", "心理健康", "休息恢复", "个人护理", "皮肤护理",
+      "个人形象", "生活习惯", "家庭责任", "亲友关系", "社交关系", "旅行体验", "休闲娱乐", "兴趣爱好",
+    ].sort());
   });
 
   it("serializes two migrators on separate connections", async () => {
@@ -108,7 +139,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
         await settled;
       }
     }
-    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5], []]));
+    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5, 6], []]));
   });
 
   it("rejects a changed checksum or a database ahead of the current manifest", async () => {
@@ -181,7 +212,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       await pool.query("INSERT INTO tasks(id,title,completed) VALUES($1,$2,true)", [old.id, old.title]);
       const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
       const previous = (await pool.query(history)).rows;
-      expect(await runMigrations(pool, migrations)).toEqual([5]);
+      expect(await runMigrations(pool, migrations)).toEqual([5, 6]);
       expect((await pool.query(history)).rows.slice(0, 4)).toEqual(previous);
       expect((await pool.query("SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='tasks' AND column_name IN ('completed_at','deleted_at') ORDER BY column_name")).rows)
         .toEqual(["completed_at", "deleted_at"].map(column_name => ({
@@ -209,6 +240,73 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
         expect((await request("/tasks/sync", "PUT", { tasks })).status).toBe(410);
       }
       expect((await request("/tasks")).data.tasks.map((row: { id: string }) => row.id)).toEqual([t.id]);
+    });
+
+    it("authenticates taxonomy routes and enforces hierarchy, name and inbox rules", async () => {
+      await runMigrations(pool, migrations);
+      expect((await request("/taxonomy", "GET", undefined, "")).status).toBe(401);
+      expect((await request("/categories", "POST", { name: "自定义" }, cookie, "https://other.test")).status).toBe(403);
+      expect((await request("/tags", "POST", { name: "自定义" }, "")).status).toBe(401);
+      const { inbox, work } = (await request("/taxonomy")).data.categories.reduce(
+        (items: Record<string, { id: string }>, category: { id: string; name: string; isInbox: boolean }) =>
+          ({ ...items, ...(category.isInbox ? { inbox: category } : category.name === "工作" ? { work: category } : {}) }), {},
+      );
+      expect((await request("/categories/" + inbox.id, "PATCH", { name: "替换收件箱" })).status).toBe(409);
+      expect((await request("/categories/" + work.id, "PATCH", { archived: true })).status).toBe(409);
+      const root = (await request("/categories", "POST", { name: "试验" })).data.category;
+      const child = (await request("/categories", "POST", { name: "子分类", parentId: root.id })).data.category;
+      expect(child.parentId).toBe(root.id);
+      expect((await request("/categories", "POST", { name: " 试验 " })).status).toBe(409);
+      expect((await request("/categories", "POST", { name: "三级", parentId: child.id })).status).toBe(409);
+      expect((await request("/categories/" + child.id, "PATCH", { archived: true })).status).toBe(200);
+      expect((await request("/categories/" + root.id, "PATCH", { name: "重命名", archived: true })).data.category.name).toBe("重命名");
+      expect((await request("/categories/" + child.id, "PATCH", { archived: false })).status).toBe(409);
+      expect((await request("/categories/" + root.id, "PATCH", { archived: false })).status).toBe(200);
+      expect((await request("/categories/" + child.id, "PATCH", { archived: false })).data.category.archivedAt).toBeNull();
+      expect((await request("/tags", "POST", { name: " " })).status).toBe(400);
+      expect((await request("/tags", "POST", { name: "阅读" })).status).toBe(409);
+    });
+
+    it("assigns and filters by stable IDs and retains archived links through task restoration", async () => {
+      await runMigrations(pool, migrations);
+      const root = (await request("/categories", "POST", { name: "自定义" })).data.category;
+      const child = (await request("/categories", "POST", { name: "子分类", parentId: root.id })).data.category;
+      const tag = (await request("/tags", "POST", { name: "试验标签" })).data.tag;
+      const extra = (await request("/tags", "POST", { name: "额外标签" })).data.tag;
+      const first = task({ categoryId: child.id, tagIds: [tag.id, extra.id, tag.id.toUpperCase()], completed: true });
+      const created = (await request("/tasks", "POST", first)).data.task;
+      expect(created).toMatchObject({ id: first.id, categoryId: child.id, category: "子分类", completedAt: expect.any(String) });
+      expect(created.tagIds).toEqual([tag.id, extra.id].sort());
+      const filter = "/tasks?categoryId=" + root.id + "&tagId=" + tag.id;
+      expect((await request(filter)).data.tasks.map((row: { id: string }) => row.id)).toEqual([first.id]);
+      expect((await request("/tasks?tagId=not-a-uuid")).status).toBe(400);
+      await request("/categories/" + child.id, "PATCH", { name: "改名分类", archived: true });
+      await request("/tags/" + tag.id, "PATCH", { name: "改名标签", archived: true });
+      expect((await request("/tasks", "POST", task({ categoryId: child.id }))).status).toBe(409);
+      expect((await request("/tasks", "POST", task({ tagIds: [tag.id] }))).status).toBe(409);
+      const light = "/lightweight-tasks/" + first.id;
+      const edit = await request(light, "PATCH", { title: "编辑", categoryId: child.id, tagIds: [tag.id] });
+      expect(edit.data.task).toMatchObject({ title: "编辑", category: "改名分类", tagIds: [tag.id], completedAt: created.completedAt });
+      expect((await request("/tasks/" + first.id, "DELETE")).status).toBe(204);
+      expect((await request(filter)).data.tasks).toEqual([]);
+      const restored = (await request("/tasks/" + first.id + "/restore", "POST", {})).data.task;
+      expect(restored).toMatchObject({ id: first.id, categoryId: child.id, tagIds: [tag.id], completedAt: created.completedAt });
+      expect((await request(filter)).data.tasks).toHaveLength(1);
+      const moved = await request(light, "PATCH", { categoryId: root.id, tagIds: [] });
+      expect(moved.data.task).toMatchObject({ categoryId: root.id, tagIds: [] });
+    });
+
+    it("rolls back task and batch writes on invalid taxonomy references", async () => {
+      await runMigrations(pool, migrations);
+      const original = task();
+      expect((await request("/tasks", "POST", original)).status).toBe(201);
+      const invalidTag = randomUUID();
+      expect((await request("/tasks/" + original.id, "PATCH", { title: "invalid", tagIds: [invalidTag] })).status).toBe(409);
+      expect((await request("/lightweight-tasks/" + original.id, "PATCH", { status: "done", categoryId: randomUUID() })).status).toBe(409);
+      expect((await request("/tasks/batch", "POST", { tasks: [task(), task({ tagIds: [invalidTag] })] })).status).toBe(409);
+      const tasks = (await request("/tasks")).data.tasks;
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({ id: original.id, title: original.title, completed: false, tagIds: [] });
     });
 
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
