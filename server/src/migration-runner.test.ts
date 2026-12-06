@@ -276,6 +276,30 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
         .toMatchObject({ completed: true, completedAt: expect.any(String), inProgress: false });
     });
 
+    it("upgrades V8 without inventing actual duration and preserves duration through task lifecycle", async () => {
+      await runMigrations(pool, migrations.slice(0,8));
+      const t=task();
+      await pool.query("INSERT INTO tasks(id,title,completed,completed_at,estimated_minutes) VALUES($1,$2,true,clock_timestamp(),25)",[t.id,t.title]);
+      const before=(await pool.query("SELECT completed_at,estimated_minutes FROM tasks WHERE id=$1",[t.id])).rows[0];
+      expect(await runMigrations(pool,migrations)).toEqual([9]);
+      expect(await runMigrations(pool,migrations)).toEqual([]);
+      const path="/tasks/"+t.id, light="/lightweight-tasks/"+t.id;
+      const read=async()=> (await request("/tasks")).data.tasks.find((row:{id:string})=>row.id===t.id);
+      expect(await read()).toMatchObject({actualMinutes:null,estimatedMinutes:25,completedAt:before.completed_at.toISOString()});
+      expect((await request(path,"PATCH",{actualMinutes:35})).status).toBe(200);
+      expect((await request(light,"PATCH",{plannedDate:date})).data.task).toMatchObject({actualMinutes:35,estimatedMinutes:25,completedAt:before.completed_at.toISOString()});
+      for(const actualMinutes of [-1,1.5,10081,"35"]){
+        expect((await request(path,"PATCH",{actualMinutes})).status).toBe(400);
+        expect((await request(light,"PATCH",{actualMinutes})).status).toBe(400);
+      }
+      expect((await request(light,"PATCH",{status:"pending"})).data.task).toMatchObject({actualMinutes:35,completedAt:null,completed:false});
+      expect((await request(light,"PATCH",{status:"done"})).data.task).toMatchObject({actualMinutes:35,completedAt:expect.any(String),completed:true});
+      expect((await request(path,"DELETE")).status).toBe(204);
+      expect((await request(path+"/restore","POST",{})).data.task).toMatchObject({actualMinutes:35,estimatedMinutes:25});
+      expect((await request(light,"PATCH",{actualMinutes:0})).data.task.actualMinutes).toBe(0);
+      expect((await request(light,"PATCH",{actualMinutes:null})).data.task.actualMinutes).toBeNull();
+    });
+
     it("guards deleted tasks and sync with authentication and request origin validation", async () => {
       await runMigrations(pool, migrations);
       const t = task();
