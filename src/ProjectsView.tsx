@@ -114,18 +114,23 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
           <h2>{project.title}</h2>
           {editable && <details className="project-menu"><summary>项目操作</summary>
             <button className="text-button" disabled={busy} onClick={() => setEditor(project)}>编辑项目</button>
-            {project.status !== "completed" && <button className="text-button" disabled={busy}
-              onClick={() => setDecision({ kind: "complete", requestId: crypto.randomUUID() })}>完成项目</button>}
-            <button className="text-button" disabled={busy} onClick={() => void run(() =>
+
+            {project.status !== "completed" && <button className="text-button" disabled={busy} onClick={() => void run(() =>
               mutate(projectPath, "PATCH", { status: project.status === "active" ? "paused" : "active" }))}>
               {project.status === "active" ? "暂停项目" : "继续项目"}
-            </button>
+            </button>}
             <button className="text-button" disabled={busy}
               onClick={() => setDecision({ kind: "delete", requestId: crypto.randomUUID() })}>删除项目</button>
           </details>}
           {project.deletedAt && <button className="text-button" disabled={busy}
             onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}, true); open(null); })}>恢复项目</button>}
         </div>
+        {editable && <div className="project-actions">
+          {project.status === "completed" ? <button className="primary-button" disabled={busy}
+            onClick={() => void run(() => mutate(projectPath, "PATCH", { status: "active" }))}>重新开启项目</button>
+            : <button className="primary-button" disabled={busy}
+              onClick={() => setDecision({ kind: "complete", requestId: crypto.randomUUID() })}>完成项目</button>}
+        </div>}
         {project.goal && <p>{project.goal}</p>}
         <p>{project.deletedAt ? "已删除" : statuses[project.status]}
           {" · "}{project.targetDate ?? "未设置目标日期"}
