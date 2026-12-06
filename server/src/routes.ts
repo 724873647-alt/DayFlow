@@ -324,7 +324,7 @@ router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
 });
 
 const balanceInput=z.object({start:scheduleDate,end:scheduleDate,useAI:z.boolean().default(false)});
-type BalanceTask={id:string;title:string;dueDate:string|null;plannedDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null;completed:boolean;inProgress:boolean};
+type BalanceTask={id:string;title:string;dueDate:string|null;plannedDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null;actualMinutes:number|null;completionDate:string|null;completed:boolean;inProgress:boolean};
 router.post("/planning/balance",async(req,res,next)=>{
  const input=balanceInput.safeParse(req.body);if(!input.success)return res.status(400).json({error:"日期无效"});
  const {start,end,useAI}=input.data,now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
@@ -332,7 +332,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  try{
  const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\')))')).rows as BalanceTask[];
+ const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",completed_at::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\')))')).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
@@ -347,7 +347,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  }catch{reason="AI 暂不可用，已使用免费规则";}}else reason="AI 未配置，已使用免费规则";
  }
  const ids=new Set(candidates.map(t=>t.id)),duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
- const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.filter(t=>t.plannedDate===date&&!t.completed&&!ids.has(t.id)).reduce((n,t)=>n+duration(t),0)};});
+ const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.reduce((n,t)=>n+(t.completed?(t.completionDate===date?(t.actualMinutes??duration(t)):0):t.plannedDate===date&&!ids.has(t.id)?duration(t):0),0)};});
  // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
  const flexible=(await pool.query(`WITH versions AS (
   SELECT *,lead(effective_date) OVER(PARTITION BY goal_id ORDER BY effective_date) AS next_effective
