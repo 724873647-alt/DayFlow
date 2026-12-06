@@ -26,5 +26,38 @@
 ## 安全注意
 不要提交真实密钥。正式部署前必须实现身份认证、授权与用户数据隔离，启用 HTTPS、限流、审计日志和生产数据库备份。AI API Key 仅保存在服务端环境变量。
 
-## 测试状态
-代码已写入 GitHub；尚未在实际 Node/PostgreSQL 环境执行安装、构建、迁移或端到端测试。不可将其视为通过测试。
+## V2.0 阶段 00 审计
+
+- 基线的 `PUT /api/tasks/sync` 由 Express 在 `/api` 下注册。前端的任务读取、创建、修改、删除及 AI 批量创建分别使用任务列表、单条任务和批量创建接口。仓库内的启动脚本、测试及 CI 未发现调用全量同步接口。外部客户端调用情况无法从源码确认。该接口会删除请求列表中缺失的任务，传入空数组会清空任务表。
+- `npm run db:migrate` 是显式迁移入口。API 启动会初始化生产认证状态，依赖迁移已创建认证表。旧迁移依靠 `IF NOT EXISTS` 重跑整段 SQL，缺少版本记录及并发协调。Drizzle 定义仅覆盖部分表，迁移 SQL 和路由查询是本次审计的依据。
+- 仓库 CI 配置使用 Node 20，当前 `package.json` 要求 Node 22.12+、24 或 ≥26。验收使用符合引擎约束的 Node 版本。
+
+## V2.0 阶段 01-01 迁移
+
+原有 11 张表的 DDL 按原顺序分为四个版本。首次运行会在已有库上执行原有的幂等 DDL 并登记版本，已有列与约束的定义沿用数据库现状。历史表 `dayflow_schema_migrations` 记录版本、名称、SHA-256 和应用时间。待执行的版本及其历史记录在同一个事务中提交，事务级 advisory lock 串行化同库迁移。后续改动追加版本，已发布版本保持原样。旧版迁移入口没有这把锁，验收期间应统一使用 V2.0 入口。
+
+### Windows 独立验收
+
+在 `feature/dayflow-v2` 的 PowerShell 中操作。启动 Docker Desktop 并等待引擎就绪。这些命令使用独立容器和回环端口 `55432`。容器就绪后再执行迁移。若名称或端口已占用，换用空闲名称或端口并同步修改连接串。
+
+```powershell
+git branch --show-current
+node --version
+npm.cmd ci
+docker run --name dayflow-v2-test -e POSTGRES_USER=dayflow -e POSTGRES_PASSWORD=dayflow-test -e POSTGRES_DB=dayflow_v2_test -p 127.0.0.1:55432:5432 -d postgres:16-alpine
+docker exec dayflow-v2-test pg_isready -h 127.0.0.1 -U dayflow -d dayflow_v2_test
+
+$env:DAYFLOW_TEST_DATABASE_URL = 'postgresql://dayflow:dayflow-test@127.0.0.1:55432/dayflow_v2_test'
+$env:DATABASE_URL = $env:DAYFLOW_TEST_DATABASE_URL
+$env:DATABASE_DIRECT_URL = $env:DAYFLOW_TEST_DATABASE_URL
+npm.cmd run db:migrate
+npm.cmd run db:migrate
+docker exec dayflow-v2-test psql -U dayflow -d dayflow_v2_test -c 'SELECT version, name, length(checksum), applied_at FROM dayflow_schema_migrations ORDER BY version;'
+docker exec dayflow-v2-test psql -U dayflow -d dayflow_v2_test -c 'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename;'
+npm.cmd test
+npm.cmd run build
+```
+
+首次迁移应报告应用版本 1–4，第二次应报告已是最新。查询应返回四条历史记录、11 张原有表和一张历史表。配置测试连接串后，集成测试在临时 schema 中覆盖空库、旧库数据与认证会话、重复执行、失败回滚及重试、实际并发锁等待和历史校验。缺少该变量时，PostgreSQL 集成测试会跳过。验收结束可运行 `docker stop dayflow-v2-test`，然后关闭该 PowerShell 会话。
+
+手机系统推送延期至 V2.1。
