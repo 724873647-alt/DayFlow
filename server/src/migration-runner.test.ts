@@ -584,8 +584,9 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       const today=(await pool.query("SELECT (now() AT TIME ZONE 'UTC')::date::text AS today")).rows[0].today;
       const range={start:today,end:today,timeZone};
       expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(200),buffer:30,unknown:30})).status).toBe(200);
-      const t=task({plannedDate:date,estimatedMinutes:60,actualMinutes:25,completed:true});
+      const t=task({plannedDate:null,estimatedMinutes:60,completed:true});
       expect((await request("/tasks","POST",t)).status).toBe(201);
+      expect((await request("/tasks/"+t.id,"PATCH",{actualMinutes:25})).data.task.actualMinutes).toBe(25);
       const load=async()=>{const r=await request("/planning/capacity","POST",range);expect(r.status).toBe(200);return r.data.days[0].load;};
       expect(await load()).toBe(25);
       const id=randomUUID(),path="/flexible-goals/"+id;
