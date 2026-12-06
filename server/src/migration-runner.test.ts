@@ -41,7 +41,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
   });
 
   it("installs the original tables and taxonomy tables and records each version only once", async () => {
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     const { rows } = await pool.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename",
     );
@@ -53,7 +53,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     ]);
     const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
     const first = (await pool.query(history)).rows;
-    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const row of first) {
       expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
       expect(row.applied_at).toBeInstanceOf(Date);
@@ -70,7 +70,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     const sessions = postgresSessionStore(pool);
     await sessions.create("legacy-token-hash", generation, new Date(Date.now() + 60_000), "");
 
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect((await pool.query("SELECT title, estimated_minutes FROM tasks WHERE id = $1", [taskId])).rows)
       .toEqual([{ title: "legacy", estimated_minutes: 30 }]);
     expect(await activateCredentials(pool, "legacy-fingerprint")).toBe(generation);
@@ -140,7 +140,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
         await settled;
       }
     }
-    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5, 6, 7, 8], []]));
+    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5, 6, 7, 8, 9], []]));
   });
 
   it("upgrades V6 projects and tags without changing IDs, associations or migration checksums", async () => {
