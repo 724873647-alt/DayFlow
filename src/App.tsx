@@ -68,6 +68,25 @@ export default function App(){
  const [saving,setSaving]=useState(false);
  const [aiReply,setAiReply]=useState("你好！我是 DayFlow 助手。你可以告诉我想完成什么，我会帮你整理成清晰的下一步。");
  useEffect(()=>{fetch(API+"/tasks").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{setTasks(d.tasks);setOnline(true)}).catch(()=>{setTasks(starter);setOnline(false)})},[]);
+ useEffect(()=>{
+  if(!online)return;
+  let active=true;
+  let pending=false;
+  async function refresh(){
+   if(!active||pending||document.visibilityState!=="visible")return;
+   pending=true;
+   try{
+    const response=await fetch(API+"/tasks");
+    if(!response.ok)throw Error();
+    const data=await response.json();
+    if(active){setTasks(data.tasks);setGoalVersion(v=>v+1);}
+   }catch{if(active)setNotice("同步失败，请稍后刷新");}
+   finally{pending=false;}
+  }
+  window.addEventListener("focus",refresh);
+  document.addEventListener("visibilitychange",refresh);
+  return ()=>{active=false;window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
+ },[online]);
  const done=tasks.filter(t=>t.completed).length;
  const pending=tasks.filter(t=>!t.completed);
  const progress=tasks.length?Math.round(done/tasks.length*100):0;
