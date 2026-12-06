@@ -106,3 +106,17 @@ progress{accent-color:var(--accent);height:9px}
 .project-menu .text-button { font-size:13px; min-height:35px }
 .goal-taxonomy { display:flex; gap:8px; flex-wrap:wrap; color:#52645b }
 .goal-taxonomy:empty { display:none }
+
+
+/* Compact task list actions: keep menus in flow on narrow screens. */
+.task-row-actions{flex:0 0 auto;max-width:45%;align-self:flex-start}
+.task-row-actions>summary{cursor:pointer;list-style:none;min-width:40px;min-height:40px;display:grid;place-items:center;font-size:22px;border-radius:8px}
+.task-row-actions>summary::-webkit-details-marker{display:none}
+.task-row-actions[open]>summary{background:#e7ece8}
+.task-row-menu{display:grid;gap:4px;min-width:100px}
+.task-row-menu>button{text-align:left;white-space:normal}
+.task-row-actions>small{display:block;max-width:150px;overflow-wrap:anywhere}
+.task-list .task-info{min-width:0;flex:1}
+.task-list .task-info>.text-button{min-height:32px}
+.task-list .priority.high{color:#b91c1c}
+.task-list h3{font-size:14px;margin:12px 0 4px}
