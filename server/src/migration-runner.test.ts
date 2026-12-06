@@ -666,6 +666,23 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(Date.parse(saved.completedAt)).toBe(instant.getTime());
     });
 
+    it("measures a bounded burst of concurrent task writes without losing updates", async () => {
+      await runMigrations(pool,migrations);
+      const tasks=Array.from({length:20},()=>task({plannedDate:date,estimatedMinutes:30}));
+      for(const t of tasks)expect((await request("/tasks","POST",t)).status).toBe(201);
+      const started=performance.now();
+      const results=await Promise.all(tasks.map(t=>request("/tasks/"+t.id,"PATCH",{completed:true,actualMinutes:25})));
+      const elapsed=performance.now()-started;
+      expect(results.map(r=>r.status)).toEqual(tasks.map(()=>200));
+      const saved=(await request("/tasks")).data.tasks;
+      expect(saved).toHaveLength(tasks.length);
+      for(const t of tasks)expect(saved.find((row:{id:string})=>row.id===t.id)).toMatchObject({completed:true,actualMinutes:25});
+      const history=(await pool.query("SELECT task_id,count(*)::int AS count FROM task_completion_history GROUP BY task_id")).rows;
+      expect(history).toHaveLength(tasks.length);
+      expect(history.every(row=>row.count===1)).toBe(true);
+      console.info("Concurrent task write sample:",JSON.stringify({requests:tasks.length,elapsedMs:Math.round(elapsed),writesPerSecond:Math.round(tasks.length*1000/elapsed)}));
+    },30000);
+
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
       await runMigrations(pool, migrations);
       const t = task({ plannedDate: date });
