@@ -310,8 +310,6 @@ function PlanTimeline({plan,editable,onEdit}:{plan:PlanDraft;editable:boolean;on
 
 type Capacity={minutes:number[];buffer:number;unknown:number};
 const defaultCapacity:Capacity={minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30};
-function capacityFor(p:Capacity,date:string){return p.minutes[(new Date(date+"T12:00:00").getDay()+6)%7];}
-function loadLabel(load:number,available:number,budget:number){if(!load)return "轻松";if(!available||load>available*1.2)return "严重超负荷";if(load>available)return "超负荷";if(load===available)return "实际满负荷";if(load>budget)return "轻微超负荷";if(load>=budget*.9)return "接近建议满负荷";return load<budget*.5?"轻松":"适中";}
 function CapacitySettings(){
  const [p,setP]=useState<Capacity|null>(null),[message,setMessage]=useState("正在读取…"),[busy,setBusy]=useState(false);
  useEffect(()=>{fetch(API+"/capacity-preferences").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{setP(d.preferences);setMessage("");}).catch(()=>setMessage("读取失败，请检查数据库"));},[]);
