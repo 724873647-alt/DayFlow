@@ -4,10 +4,10 @@ import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy 
 
 const statuses = { active: "进行中", paused: "已暂停", completed: "已完成" };
 type Status = keyof typeof statuses;
-type View = "active" | "archived" | "deleted";
+type View = "active" | "deleted";
 type Project = TaskClassification & {
   id: string; title: string; goal: string; targetDate: string | null; status: Status;
-  deletedAt: string | null; archivedAt: string | null; total: number; completed: number;
+  deletedAt: string | null; total: number; completed: number;
 };
 type ProjectDetail = {
   project: Project & {
@@ -29,6 +29,11 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [editor, setEditor] = useState<Project | "new" | null>(null);
+  const [decision, setDecision] = useState<{ kind: "complete" | "delete"; requestId: string } | null>(null);
+  const [moving, setMoving] = useState<Task | null>(null);
+  const [destinations, setDestinations] = useState<Project[]>([]);
+  const [destination, setDestination] = useState("");
+  const [existingTask, setExistingTask] = useState("");
   const [title, setTitle] = useState("");
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -80,12 +85,20 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
     setSelected(id);
     setDetail(null);
     setTitle("");
+    setExistingTask("");
+    setMoving(null);
     setError("");
   }
 
   const project = detail?.project;
-  const editable = Boolean(project && !project.archivedAt && !project.deletedAt);
+  const editable = Boolean(project && !project.deletedAt);
   const projectPath = "/projects/" + selected;
+
+  async function changeMembership(task: Task, projectId: string | null) {
+    await mutate("/tasks/" + task.id + "/project", "PATCH", { projectId }, true);
+    setMoving(null);
+    setExistingTask("");
+  }
 
   return <section className="projects-view">
     <div className="page-heading">
@@ -97,19 +110,27 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
     {selected ? <>
       <button className="text-button" disabled={busy} onClick={() => open(null)}>返回项目列表</button>
       {project && detail && <>
-        <h2>{project.title}</h2>
+        <div className="project-heading">
+          <h2>{project.title}</h2>
+          {editable && <details className="project-menu"><summary>项目操作</summary>
+            <button className="text-button" disabled={busy} onClick={() => setEditor(project)}>编辑项目</button>
+            {project.status !== "completed" && <button className="text-button" disabled={busy}
+              onClick={() => setDecision({ kind: "complete", requestId: crypto.randomUUID() })}>完成项目</button>}
+            <button className="text-button" disabled={busy} onClick={() => void run(() =>
+              mutate(projectPath, "PATCH", { status: project.status === "active" ? "paused" : "active" }))}>
+              {project.status === "active" ? "暂停项目" : "继续项目"}
+            </button>
+            <button className="text-button" disabled={busy}
+              onClick={() => setDecision({ kind: "delete", requestId: crypto.randomUUID() })}>删除项目</button>
+          </details>}
+          {project.deletedAt && <button className="text-button" disabled={busy}
+            onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}, true); open(null); })}>恢复项目</button>}
+        </div>
         {project.goal && <p>{project.goal}</p>}
-        <p>{project.deletedAt ? "已删除" : project.archivedAt ? "已归档" : statuses[project.status]}
+        <p>{project.deletedAt ? "已删除" : statuses[project.status]}
           {" · "}{project.targetDate ?? "未设置目标日期"}
           {" · 已完成 "}{detail.tasks.filter(task => task.completed).length}/{detail.tasks.length}
         </p>
-        {editable && <div className="project-actions">
-          <button className="text-button" disabled={busy} onClick={() => setEditor(project)}>编辑项目</button>
-          <label>状态 <select aria-label="项目状态" value={project.status} disabled={busy}
-            onChange={event => void run(() => mutate(projectPath, "PATCH", { status: event.target.value }))}>
-            {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select></label>
-        </div>}
         <h3>项目任务</h3>
         {editable && <form className="project-actions" onSubmit={event => {
           event.preventDefault();
@@ -122,15 +143,33 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
           <input aria-label="子任务名称" placeholder="添加任务" maxLength={240} value={title} onChange={event => setTitle(event.target.value)}/>
           <button className="primary-button" disabled={busy || !title.trim()}>添加子任务</button>
         </form>}
+        {editable && <details><summary>关联已有任务</summary>
+          <div className="project-actions">
+            <select aria-label="已有任务" value={existingTask} onChange={event => setExistingTask(event.target.value)}>
+              <option value="">选择任务</option>
+              {tasks.filter(task => !task.projectId).map(task => <option key={task.id} value={task.id}>{task.title}</option>)}
+            </select>
+            <button className="text-button" disabled={busy || !existingTask} onClick={() => {
+              const task = tasks.find(item => item.id === existingTask);
+              if (task) void run(() => changeMembership(task, project.id));
+            }}>关联任务</button>
+          </div>
+        </details>}
         {detail.tasks.map(task => <div key={task.id} className="project-task">
           <label>
             <input type="checkbox" checked={task.completed} disabled={!editable || busy}
               onChange={event => void run(() => mutate("/lightweight-tasks/" + task.id, "PATCH", { status: event.target.checked ? "done" : "pending" }, true))}/>
             {task.title}
           </label>
-          <small>{task.category || "收件箱"}</small>
+          {task.category && task.category !== "收件箱" && <small>{task.category}</small>}
           {editable && <>
             <button className="text-button" disabled={busy} onClick={() => onEditTask(task)}>编辑任务</button>
+            <button className="text-button" disabled={busy} onClick={() => void run(async () => {
+              const { projects: available } = await request("/projects");
+              setDestinations(available);
+              setDestination("");
+              setMoving(task);
+            })}>调整所属项目</button>
             <button className="text-button" disabled={busy} onClick={() => void run(() => mutate("/tasks/" + task.id, "DELETE", undefined, true))}>删除子任务</button>
           </>}
         </div>)}
@@ -138,7 +177,7 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
           <summary>已删除的子任务</summary>
           {detail.deletedTasks.map(task => <div className="project-task" key={task.id}>
             <span>{task.title}</span>
-            {editable && <button className="text-button" disabled={busy}
+            {editable && !task.deletedWithProject && <button className="text-button" disabled={busy}
               onClick={() => void run(() => mutate("/tasks/" + task.id + "/restore", "POST", {}, true))}>恢复子任务</button>}
           </div>)}
         </details>}
@@ -149,28 +188,12 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
         {project.conversation.length > 0 && <details><summary>历史对话</summary>
           {project.conversation.map((entry, index) => <p key={index} style={{ whiteSpace: "pre-wrap" }}>{entry.role === "user" ? "我" : "秘书"}：{entry.content}</p>)}
         </details>}
-        <details className="project-lifecycle">
-          <summary>项目管理</summary>
-          {project.deletedAt ? <button className="text-button" disabled={busy}
-            onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}); open(null); })}>恢复已删除项目</button>
-            : <>
-              <button className="text-button" disabled={busy}
-                onClick={() => void run(async () => { await mutate(projectPath, "PATCH", { archived: !project.archivedAt }); open(null); })}>
-                {project.archivedAt ? "恢复归档项目" : "归档项目"}
-              </button>
-              <button className="text-button" disabled={busy} onClick={() => {
-                if (window.confirm("删除此项目？关联任务仍会保留在任务清单中。")) {
-                  void run(async () => { await mutate(projectPath, "DELETE"); open(null); });
-                }
-              }}>删除项目</button>
-            </>}
-        </details>
       </>}
     </> : <>
       <label>项目列表 <select aria-label="项目列表" value={view} onChange={event => {
         setProjects([]); setView(event.target.value as View); setError("");
       }}>
-        <option value="active">当前项目</option><option value="archived">已归档</option><option value="deleted">已删除</option>
+        <option value="active">当前项目</option><option value="deleted">已删除</option>
       </select></label>
       {projects.map(item => <div className="project-card" key={item.id}>
         <button className="text-button" onClick={() => open(item.id)}>{item.title}</button>
@@ -178,6 +201,42 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
         <progress aria-label="项目进度" max={Math.max(1, item.total)} value={item.completed}/>
       </div>)}
     </>}
+    {decision && detail && <div className="modal-backdrop">
+      <div className="modal project-editor" role="dialog" aria-modal="true" aria-label={decision.kind === "complete" ? "完成项目" : "删除项目"}>
+        <h2>{decision.kind === "complete" ? "完成项目？" : "删除项目？"}</h2>
+        <p>{decision.kind === "complete" ? `还有 ${detail.tasks.filter(task => !task.completed).length} 项未完成的子任务。`
+          : `项目包含 ${detail.tasks.length} 项子任务。`}</p>
+        {error && <p role="alert">{error}</p>}
+        <div className="project-actions">
+          {[false, true].map(include => <button key={String(include)} className={include ? "primary-button" : "text-button"} disabled={busy}
+            onClick={() => void run(async () => {
+              if (decision.kind === "complete") {
+                await mutate(projectPath, "PATCH", { status: "completed", completeTasks: include, requestId: decision.requestId }, include);
+              } else {
+                await mutate(projectPath, "DELETE", { deleteTasks: include, requestId: decision.requestId }, include);
+                open(null);
+              }
+              setDecision(null);
+            })}>
+            {decision.kind === "complete" ? include ? "完成项目及全部子任务" : "仅完成项目"
+              : include ? "删除项目及全部子任务" : "仅删除项目，保留子任务"}
+          </button>)}
+          <button className="text-button" disabled={busy} onClick={() => setDecision(null)}>取消</button>
+        </div>
+      </div>
+    </div>}
+    {moving && <div className="modal-backdrop">
+      <div className="modal project-editor" role="dialog" aria-modal="true" aria-label="调整所属项目">
+        <h2>调整所属项目</h2>
+        <label>项目<select aria-label="目标项目" value={destination} onChange={event => setDestination(event.target.value)}>
+          <option value="">移出项目</option>
+          {destinations.filter(item => item.id !== selected).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+        </select></label>
+        {error && <p role="alert">{error}</p>}
+        <button className="primary-button" disabled={busy} onClick={() => void run(() => changeMembership(moving, destination || null))}>确认</button>
+        <button className="text-button" disabled={busy} onClick={() => setMoving(null)}>取消</button>
+      </div>
+    </div>}
     {editor && <ProjectEditor project={editor === "new" ? null : editor} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
       onClose={() => setEditor(null)} onSave={async draft => {
         const body = { ...draft, targetDate: draft.targetDate || null };

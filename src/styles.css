@@ -98,3 +98,11 @@ progress{accent-color:var(--accent);height:9px}
   background:#fff; color:#263b38; font:inherit;
 }
 .project-editor label>input:not([type=checkbox]),.project-editor textarea { display:block; width:100%; margin-top:5px }
+
+.project-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+.project-menu { position:relative }
+.project-menu summary { cursor:pointer; font-weight:600; padding:10px }
+.project-menu[open] { display:flex; flex-wrap:wrap; align-items:center; gap:5px }
+.project-menu .text-button { font-size:13px; min-height:35px }
+.goal-taxonomy { display:flex; gap:8px; flex-wrap:wrap; color:#52645b }
+.goal-taxonomy:empty { display:none }

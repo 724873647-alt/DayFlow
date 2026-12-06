@@ -139,4 +139,101 @@ CREATE TABLE project_tags (
  PRIMARY KEY(project_id,tag_id)
 );
 ` },
+  { version: 8, name: 'simplified-taxonomy-and-goal-history', sql: `
+ALTER TABLE categories ADD COLUMN hidden boolean NOT NULL DEFAULT false;
+ALTER TABLE tags ADD COLUMN hidden boolean NOT NULL DEFAULT false;
+UPDATE categories SET hidden=true WHERE is_inbox OR legacy_name IN (
+ '主业','兼职','创业与商业','职业发展','财务管理','家庭事务','个人成长','个人健康','个人护理',
+ '学习与阅读','社交关系','家务管理','休闲与旅行'
+) AND parent_id IS NOT NULL;
+ALTER TABLE tasks ADD COLUMN previous_category_id uuid REFERENCES categories(id) ON DELETE RESTRICT;
+ALTER TABLE personal_projects ADD COLUMN previous_category_id uuid REFERENCES categories(id) ON DELETE RESTRICT;
+ALTER TABLE tasks DISABLE TRIGGER tasks_assign_category;
+UPDATE tasks t SET previous_category_id=c.id,category_id=c.parent_id
+ FROM categories c WHERE t.category_id=c.id AND c.hidden AND c.parent_id IS NOT NULL;
+ALTER TABLE tasks ENABLE TRIGGER tasks_assign_category;
+UPDATE personal_projects p SET previous_category_id=c.id,category_id=c.parent_id
+ FROM categories c WHERE p.category_id=c.id AND c.hidden AND c.parent_id IS NOT NULL;
+UPDATE categories c SET parent_id=NULL,name=CASE WHEN EXISTS (
+ SELECT 1 FROM categories other WHERE other.id<>c.id AND other.name=c.name AND NOT other.hidden
+) OR EXISTS (SELECT 1 FROM categories other WHERE other.id<>c.id AND other.name=c.name AND other.parent_id IS NULL)
+ THEN c.name||' ('||c.id::text||')' ELSE c.name END WHERE c.parent_id IS NOT NULL AND NOT c.hidden;
+UPDATE tags SET hidden=true,archived_at=COALESCE(archived_at,now()) WHERE NOT recommended AND name IN (
+ '自我成长','知识学习','阅读','长期投资自己','主动收入','时间换收入','被动收入建设','职业发展','个人健康',
+ '运动健身','身体健康','心理健康','休息恢复','个人护理','皮肤护理','个人形象','生活习惯','家庭责任',
+ '亲友关系','社交关系','旅行体验','休闲娱乐','兴趣爱好'
+);
+DROP INDEX tags_name_idx;
+CREATE UNIQUE INDEX tags_name_idx ON tags(lower(name)) WHERE NOT hidden;
+UPDATE personal_projects SET status=CASE WHEN status='active' THEN 'paused' ELSE status END WHERE archived_at IS NOT NULL;
+ALTER TABLE tasks ADD COLUMN deleted_with_project boolean NOT NULL DEFAULT false;
+CREATE TABLE project_action_requests (
+ project_id uuid NOT NULL REFERENCES personal_projects(id) ON DELETE RESTRICT,
+ request_id uuid NOT NULL,
+ PRIMARY KEY(project_id,request_id)
+);
+CREATE OR REPLACE FUNCTION assign_task_category() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE selected categories%ROWTYPE;
+BEGIN
+ IF TG_OP='UPDATE' AND NEW.category_id IS NOT DISTINCT FROM OLD.category_id
+    AND NEW.category IS NOT DISTINCT FROM OLD.category THEN RETURN NEW; END IF;
+ PERFORM pg_advisory_xact_lock(628031,6);
+ IF NEW.category_id IS NULL OR
+    (TG_OP='UPDATE' AND NEW.category_id=OLD.category_id AND NEW.category IS DISTINCT FROM OLD.category) THEN
+  SELECT * INTO selected FROM categories
+   WHERE legacy_name=NEW.category OR (parent_id IS NULL AND name=NEW.category)
+   ORDER BY (legacy_name IS NOT DISTINCT FROM NEW.category) DESC LIMIT 1;
+  IF NOT FOUND THEN
+   INSERT INTO categories(name,legacy_name) VALUES(NEW.category,NEW.category) RETURNING * INTO selected;
+  ELSIF selected.hidden AND NOT selected.is_inbox THEN
+   SELECT * INTO selected FROM categories WHERE id=selected.parent_id;
+  END IF;
+ ELSE
+  SELECT * INTO selected FROM categories WHERE id=NEW.category_id AND (NOT hidden OR is_inbox);
+ END IF;
+ IF selected.id IS NULL OR selected.archived_at IS NOT NULL THEN
+  RAISE EXCEPTION 'Category does not exist or is archived' USING ERRCODE='DF001';
+ END IF;
+ NEW.category_id=selected.id;
+ NEW.category=selected.name;
+ RETURN NEW;
+END;
+$$;
+
+ALTER TABLE flexible_goals
+ ADD COLUMN time_zone text NOT NULL DEFAULT 'UTC',
+ ADD COLUMN category_id uuid REFERENCES categories(id) ON DELETE RESTRICT;
+CREATE TABLE flexible_goal_tags (
+ goal_id uuid NOT NULL REFERENCES flexible_goals(id) ON DELETE RESTRICT,
+ tag_id uuid NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+ PRIMARY KEY(goal_id,tag_id)
+);
+CREATE TABLE flexible_goal_versions (
+ goal_id uuid NOT NULL REFERENCES flexible_goals(id) ON DELETE RESTRICT,
+ effective_date date NOT NULL,
+ cycle text NOT NULL CHECK (cycle IN ('day','week','month')),
+ target_count integer NOT NULL CHECK (target_count BETWEEN 1 AND 1000),
+ repeat_goal boolean NOT NULL,
+ estimated_minutes integer CHECK (estimated_minutes BETWEEN 1 AND 10080),
+ PRIMARY KEY(goal_id,effective_date)
+);
+INSERT INTO flexible_goal_versions(goal_id,effective_date,cycle,target_count,repeat_goal,estimated_minutes)
+ SELECT id,start_date,cycle,target_count,repeat_goal,estimated_minutes FROM flexible_goals;
+ALTER TABLE flexible_goal_progress ADD COLUMN version_date date;
+ALTER TABLE flexible_goal_progress ADD FOREIGN KEY(goal_id,version_date)
+ REFERENCES flexible_goal_versions(goal_id,effective_date) ON DELETE RESTRICT;
+CREATE TABLE flexible_goal_events (
+ goal_id uuid NOT NULL REFERENCES flexible_goals(id) ON DELETE RESTRICT,
+ request_id uuid NOT NULL,
+ period_start date NOT NULL,
+ delta integer NOT NULL CHECK (delta IN (-1,1)),
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(goal_id,request_id)
+);
+CREATE FUNCTION goal_period_start(value date, cycle text) RETURNS date
+ LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT CASE cycle WHEN 'day' THEN value WHEN 'week' THEN date_trunc('week',value::timestamp)::date
+ ELSE date_trunc('month',value::timestamp)::date END
+ $$;
+` },
 ];

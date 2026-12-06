@@ -56,7 +56,11 @@ export async function replaceProjectTags(client: PoolClient, projectId: string, 
   await replaceTags(client, "project_tags", "project_id", projectId, tagIds);
 }
 
-async function replaceTags(client: PoolClient, table: "task_tags" | "project_tags", key: "task_id" | "project_id", ownerId: string, tagIds: string[]) {
+export async function replaceGoalTags(client: PoolClient, goalId: string, tagIds: string[]) {
+  await replaceTags(client, "flexible_goal_tags", "goal_id", goalId, tagIds);
+}
+
+async function replaceTags(client: PoolClient, table: "task_tags" | "project_tags" | "flexible_goal_tags", key: "task_id" | "project_id" | "goal_id", ownerId: string, tagIds: string[]) {
   // Only new associations require an active tag. Existing archived links remain editable.
   const additions = await client.query<{ id: string }>(`
     SELECT id FROM tags WHERE id=ANY($2::uuid[]) AND archived_at IS NULL
@@ -78,8 +82,8 @@ export const taxonomyRouter = Router();
 taxonomyRouter.get("/taxonomy", async (_req, res, next) => {
   try {
     const [categories, tags] = await Promise.all([
-      pool.query(`SELECT ${categoryColumns} FROM categories ORDER BY is_inbox DESC,name,id`),
-      pool.query(`SELECT ${tagColumns} FROM tags ORDER BY name,id`),
+      pool.query(`SELECT ${categoryColumns} FROM categories WHERE NOT hidden OR is_inbox ORDER BY is_inbox DESC,name,id`),
+      pool.query(`SELECT ${tagColumns} FROM tags WHERE NOT hidden ORDER BY name,id`),
     ]);
     res.json({ categories: categories.rows, tags: tags.rows });
   } catch (error) { next(error); }
@@ -87,16 +91,9 @@ taxonomyRouter.get("/taxonomy", async (_req, res, next) => {
 
 taxonomyRouter.post("/categories", async (req, res, next) => {
   try {
-    const input = z.object({ name, parentId: id.nullable().optional() }).strict().parse(req.body);
+    const input = z.object({ name, parentId: z.null().optional() }).strict().parse(req.body);
     const category = await inTransaction(async client => {
       await client.query("SELECT pg_advisory_xact_lock(628031,6)");
-      if (input.parentId) {
-        const parent = await client.query(
-          "SELECT id FROM categories WHERE id=$1 AND parent_id IS NULL AND NOT is_inbox AND archived_at IS NULL",
-          [input.parentId],
-        );
-        if (!parent.rowCount) throw new TaxonomyError(409, "请选择有效的顶级分类");
-      }
       const result = await client.query(
         `INSERT INTO categories(name,parent_id) VALUES($1,$2) RETURNING ${categoryColumns}`,
         [input.name, input.parentId ?? null],
@@ -115,8 +112,8 @@ taxonomyRouter.patch("/categories/:id", async (req, res, next) => {
       await client.query("SELECT pg_advisory_xact_lock(628031,6)");
       const result = await client.query(
         `SELECT c.is_inbox, p.archived_at AS parent_archived,
-         EXISTS(SELECT 1 FROM categories child WHERE child.parent_id=c.id AND child.archived_at IS NULL) AS active_children
-         FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=$1`, [categoryId],
+         EXISTS(SELECT 1 FROM categories child WHERE child.parent_id=c.id AND child.archived_at IS NULL AND NOT child.hidden) AS active_children
+         FROM categories c LEFT JOIN categories p ON p.id=c.parent_id WHERE c.id=$1 AND (NOT c.hidden OR c.is_inbox)`, [categoryId],
       );
       const current = result.rows[0];
       if (!current) throw new TaxonomyError(404, "分类不存在");
@@ -149,7 +146,7 @@ taxonomyRouter.patch("/tags/:id", async (req, res, next) => {
     const input = edit.parse(req.body);
     const result = await pool.query(
       `UPDATE tags SET name=COALESCE($2,name), archived_at=${archiveTimestamp}
-       WHERE id=$1 RETURNING ${tagColumns}`, [tagId,input.name ?? null,input.archived ?? null],
+       WHERE id=$1 AND NOT hidden RETURNING ${tagColumns}`, [tagId,input.name ?? null,input.archived ?? null],
     );
     if (!result.rowCount) throw new TaxonomyError(404, "标签不存在");
     res.json({ tag: result.rows[0] });

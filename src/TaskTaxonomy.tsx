@@ -6,16 +6,14 @@ export type Taxonomy = { categories: Category[]; tags: Tag[] };
 export type TaskClassification = { categoryId?: string; tagIds?: string[] };
 export const emptyTaxonomy: Taxonomy = { categories: [], tags: [] };
 
-export function CategoryOptions({ categories, includeArchived = false, selected }: {
-  categories: Category[]; includeArchived?: boolean; selected?: string;
+export function CategoryOptions({ categories, forFilter = false, selected }: {
+  categories: Category[]; forFilter?: boolean; selected?: string;
 }) {
-  return categories.filter(category => !category.parentId).flatMap(root =>
-    [root, ...categories.filter(category => category.parentId === root.id)]
-      .filter(category => includeArchived || !category.archivedAt || category.id === selected)
-      .map(category => <option key={category.id} value={category.id} disabled={!includeArchived && Boolean(category.archivedAt)}>
-        {category.parentId ? root.name + " / " : ""}{category.name || "（空白旧分类）"}{category.archivedAt ? "（已归档）" : ""}
-      </option>),
-  );
+  return categories.filter(category => !category.parentId && (!forFilter || !category.isInbox))
+    .filter(category => !category.archivedAt || category.id === selected)
+    .map(category => <option key={category.id} value={category.id} disabled={Boolean(category.archivedAt)}>
+      {category.isInbox ? "不分类" : category.name || "（旧分类）"}{category.archivedAt ? "（已停用）" : ""}
+    </option>);
 }
 
 export async function createTag(api: string, name: string): Promise<Tag> {
@@ -87,7 +85,6 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
   api: string; taxonomy: Taxonomy; onChange: (value: Taxonomy) => void;
 }) {
   const [categoryName, setCategoryName] = useState("");
-  const [parentId, setParentId] = useState("");
   const [tagName, setTagName] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
   const [rename, setRename] = useState("");
@@ -111,7 +108,6 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
       if (kind === "categories") {
         onChange({ ...taxonomy, categories: items(taxonomy.categories, data.category) });
         if (!itemId) setCategoryName("");
-        if (parentId === itemId && data.category.archivedAt) setParentId("");
       } else {
         onChange({ ...taxonomy, tags: items(taxonomy.tags, data.tag) });
         if (!itemId) setTagName("");
@@ -134,31 +130,20 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
         <span>{item.name || "（空白旧分类）"}{item.archivedAt ? "（已归档）" : ""}</span>
         {!fixed && <>
           <button className="text-button" disabled={busy} onClick={() => { setEditing(item.id); setRename(item.name); }}>重命名</button>
-          {kind === "categories" && <button className="text-button" disabled={busy}
-            onClick={() => void save(kind, { archived: !item.archivedAt }, item.id)}>{item.archivedAt ? "恢复" : "归档"}</button>}
         </>}
       </>}
     </div>;
   }
 
-  const roots = taxonomy.categories.filter(category => !category.parentId);
+  const roots = taxonomy.categories.filter(category => !category.parentId && !category.isInbox && !category.archivedAt);
   return <section className="taxonomy-manager">
     {error && <p role="alert">{error}</p>}
     <h3>分类</h3>
-    <form onSubmit={event => { event.preventDefault(); void save("categories", { name: categoryName, parentId: parentId || null }); }}>
+    <form onSubmit={event => { event.preventDefault(); void save("categories", { name: categoryName }); }}>
       <input aria-label="新分类名称" value={categoryName} maxLength={80} required onChange={event => setCategoryName(event.target.value)}/>
-      <select aria-label="上级分类" value={parentId} onChange={event => setParentId(event.target.value)}>
-        <option value="">顶级分类</option>
-        {roots.filter(root => !root.isInbox && !root.archivedAt).map(root => <option key={root.id} value={root.id}>{root.name}</option>)}
-      </select>
       <button className="primary-button" disabled={busy || !categoryName.trim()}>新建分类</button>
     </form>
-    {roots.map(root => <div key={root.id}>
-      {renderItem("categories", root, root.isInbox)}
-      <div className="taxonomy-children">
-        {taxonomy.categories.filter(category => category.parentId === root.id).map(category => renderItem("categories", category))}
-      </div>
-    </div>)}
+    {roots.map(root => renderItem("categories", root))}
     <h3>标签</h3>
     <form onSubmit={event => { event.preventDefault(); void save("tags", { name: tagName }); }}>
       <input aria-label="新标签名称" value={tagName} maxLength={80} required onChange={event => setTagName(event.target.value)}/>

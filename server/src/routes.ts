@@ -1,3 +1,4 @@
+import { goalRouter } from "./flexible-goals.js";
 import { backwardPlan } from "./project-planning.js";
 import { searchWeb } from "./web-search.js";
 import { Router } from "express";
@@ -16,7 +17,7 @@ const categoryName = "(SELECT name FROM categories WHERE id=tasks.category_id) A
 const taskColumns = `id,title,due_date AS "dueDate",priority,completed,${categoryName},category_id AS "categoryId",
  ARRAY(SELECT tag_id FROM task_tags WHERE task_id=tasks.id ORDER BY tag_id) AS "tagIds",
  estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",
- in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt"`;
+ in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt",deleted_with_project AS "deletedWithProject",project_id AS "projectId"`;
 
 async function createTask(client: PoolClient, task: z.infer<typeof taskSchema>, plannedDate: string | null,
   project?: { id: string; dependsOn: string[]; waitDays: number }) {
@@ -35,8 +36,9 @@ router.get("/tasks", async (req,res,next)=>{
  try {
   const { categoryId, tagId } = z.object({ categoryId: z.string().uuid().optional(), tagId: z.string().uuid().optional() }).parse(req.query);
   const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL
-    AND ($1::uuid IS NULL OR category_id=$1 OR category_id IN (SELECT id FROM categories WHERE parent_id=$1))
-    AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM task_tags WHERE task_id=tasks.id AND tag_id=$2))
+    AND ($1::uuid IS NULL OR category_id=$1)
+    AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM task_tags JOIN tags ON tags.id=tag_id
+      WHERE task_id=tasks.id AND tag_id=$2 AND NOT tags.hidden))
     ORDER BY created_at DESC`, [categoryId??null,tagId??null]);
   res.json({tasks:q.rows});
  } catch(e){next(e);}
@@ -87,7 +89,7 @@ router.post("/tasks/:id/restore", async (req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
   const q=await pool.query(`UPDATE tasks SET deleted_at=NULL,updated_at=now()
-   WHERE id=$1 AND deleted_at IS NOT NULL RETURNING ${taskColumns}`,[id]);
+   WHERE id=$1 AND deleted_at IS NOT NULL AND NOT deleted_with_project RETURNING ${taskColumns}`,[id]);
   if(!q.rowCount)return res.status(404).json({error:"Deleted task not found"});
   res.json({task:q.rows[0]});
  } catch(e){next(e);}
@@ -346,11 +348,41 @@ router.post("/planning/balance",async(req,res,next)=>{
  const ids=new Set(candidates.map(t=>t.id)),duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
  const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.filter(t=>t.plannedDate===date&&!ids.has(t.id)).reduce((n,t)=>n+duration(t),0)};});
  // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
- const flexible=(await pool.query(`SELECT g.id,g.title,g.cycle,g.target_count AS target,g.estimated_minutes AS minutes,g.priority,g.start_date::text AS start,g.repeat_goal AS repeat,COALESCE((SELECT jsonb_object_agg(period_start::text,completed_count) FROM flexible_goal_progress WHERE goal_id=g.id),'{}'::jsonb) AS progress FROM flexible_goals g WHERE NOT g.paused AND NOT g.archived AND g.start_date<=$1::date`,[end])).rows as {id:string;title:string;cycle:"day"|"week"|"month";target:number;minutes:number|null;priority:string;start:string;repeat:boolean;progress:Record<string,number>}[];
+ const flexible=(await pool.query(`WITH versions AS (
+  SELECT *,lead(effective_date) OVER(PARTITION BY goal_id ORDER BY effective_date) AS next_effective
+  FROM flexible_goal_versions)
+  SELECT g.title,v.cycle,v.target_count AS target,v.estimated_minutes AS minutes,
+   v.effective_date::text AS start,v.next_effective::text AS stop,(v.effective_date=g.start_date) AS initial,
+   (clock_timestamp() AT TIME ZONE g.time_zone)::date::text AS today,v.repeat_goal AS repeat,
+   COALESCE((SELECT jsonb_object_agg(period_start::text,completed_count) FROM flexible_goal_progress WHERE goal_id=g.id),'{}'::jsonb) AS progress
+  FROM flexible_goals g JOIN versions v ON v.goal_id=g.id
+  WHERE NOT g.paused AND NOT g.archived AND v.effective_date<=$1::date AND (v.next_effective IS NULL OR v.next_effective>$2::date)`,[end,dates[0]])).rows as
+  {title:string;cycle:"day"|"week"|"month";target:number;minutes:number|null;start:string;stop:string|null;initial:boolean;today:string;repeat:boolean;progress:Record<string,number>}[];
  const reservations:{title:string;periodStart:string;remaining:number;minutes:number;reservedMinutes:number;reason:string}[]=[];
  const reserveByDate:Record<string,number>={};
  function bounds(date:string,cycle:string){const d=new Date(date+"T12:00:00Z");if(cycle==="week")d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);if(cycle==="month")d.setUTCDate(1);const first=d.toISOString().slice(0,10);if(cycle==="month")d.setUTCMonth(d.getUTCMonth()+1);else d.setUTCDate(d.getUTCDate()+(cycle==="week"?7:1));return {first,next:d.toISOString().slice(0,10)};}
- for(const g of flexible){const seen=new Set<string>();for(const date of dates){if(date<g.start)continue;const b=bounds(date,g.cycle);if(seen.has(b.first)||(!g.repeat&&b.first!==bounds(g.start,g.cycle).first))continue;seen.add(b.first);const remaining=Math.max(0,g.target-(g.progress[b.first]??0));const minutes=remaining*(g.minutes??p.unknown);const allDates:string[]=[];for(let n=Date.parse(b.first);n<Date.parse(b.next);n+=86400000){const d=new Date(n).toISOString().slice(0,10);if(d>=today&&d>=g.start)allDates.push(d);}const weight=(d:string)=>p.minutes[(new Date(d+"T12:00:00Z").getUTCDay()+6)%7];const total=allDates.reduce((n,d)=>n+weight(d),0);let reservedMinutes=0;for(const d of days.filter(d=>d.date>=b.first&&d.date<b.next&&d.date>=g.start)){const amount=total?minutes*weight(d.date)/total:0;reserveByDate[d.date]=(reserveByDate[d.date]??0)+amount;reservedMinutes+=amount;}reservations.push({title:g.title,periodStart:b.first,remaining,minutes,reservedMinutes:Math.round(reservedMinutes),reason:remaining===0?"目标已达成":total===0?"本周期剩余可用容量为0":reservedMinutes===0?"查看范围内没有可用容量":"按查看范围内可用容量比例预留"});}}
+ const weight=(date:string)=>p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];
+ for(const g of flexible){
+  const seen=new Set<string>();
+  for(const day of days){
+   if(day.date<g.start||day.date<g.today||(g.stop&&day.date>=g.stop))continue;
+   const b=bounds(day.date,g.cycle),periodStart=!g.initial&&b.first<g.start?g.start:b.first;
+   if(seen.has(periodStart)||(!g.repeat&&b.first!==bounds(g.start,g.cycle).first))continue;
+   seen.add(periodStart);
+   const remaining=Math.max(0,g.target-(g.progress[periodStart]??0)),minutes=remaining*(g.minutes??p.unknown);
+   const lower=[b.first,g.start,g.today,today].sort().at(-1)!,upper=g.stop&&g.stop<b.next?g.stop:b.next;
+   let total=0;
+   for(let n=Date.parse(lower);n<Date.parse(upper);n+=86400000)total+=weight(new Date(n).toISOString().slice(0,10));
+   let reservedMinutes=0;
+   for(const d of days.filter(d=>d.date>=lower&&d.date<upper)){
+    const amount=total?minutes*weight(d.date)/total:0;
+    reserveByDate[d.date]=(reserveByDate[d.date]??0)+amount;
+    reservedMinutes+=amount;
+   }
+   reservations.push({title:g.title,periodStart,remaining,minutes,reservedMinutes:Math.round(reservedMinutes),
+    reason:remaining===0?"目标已达成":total===0?"本周期剩余可用容量为0":"按查看范围内可用容量比例预留"});
+  }
+ }
  for(const d of days){reserveByDate[d.date]=Math.round(reserveByDate[d.date]??0);d.load+=reserveByDate[d.date];}
  const moves:{id:string;title:string;from:string|null;to:string;minutes:number;dueDate:string|null}[]=[],unplaced:{id:string;title:string;reason:string}[]=[];
  for(const t of candidates){
@@ -410,21 +442,27 @@ const projectInput=projectFields.extend({
  sources:z.array(z.object({title:z.string().max(300),url:z.string().url().refine(v=>/^https?:\/\//i.test(v)),retrievedAt:z.string().datetime()})).max(100).default([]),
  tasks:z.array(projectTaskInput).max(10).default([]),
 }).refine(v=>new Set(v.tasks.map(t=>t.id)).size===v.tasks.length&&v.conversation.reduce((n,m)=>n+m.content.length,0)<=48000);
-const projectColumns='p.id,p.title,p.goal,p.target_date AS "targetDate",p.status,p.archived_at AS "archivedAt",p.deleted_at AS "deletedAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.category_id AS "categoryId",ARRAY(SELECT tag_id FROM project_tags WHERE project_id=p.id ORDER BY tag_id) AS "tagIds"';
+const projectColumns='p.id,p.title,p.goal,p.target_date AS "targetDate",p.status,p.deleted_at AS "deletedAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.category_id AS "categoryId",ARRAY(SELECT tag_id FROM project_tags WHERE project_id=p.id ORDER BY tag_id) AS "tagIds"';
+
+async function newProjectAction(client: PoolClient, projectId:string, requestId?:string) {
+ if(!requestId)return true;
+ const q=await client.query("INSERT INTO project_action_requests(project_id,request_id) VALUES($1,$2) ON CONFLICT DO NOTHING",[projectId,requestId]);
+ return Boolean(q.rowCount);
+}
 
 async function projectCategory(client: PoolClient,id?:string) {
  await client.query("SELECT pg_advisory_xact_lock(628031,6)");
- const q=await client.query("SELECT id FROM categories WHERE archived_at IS NULL AND CASE WHEN $1::uuid IS NULL THEN is_inbox ELSE id=$1 END",[id??null]);
+ const q=await client.query("SELECT id FROM categories WHERE archived_at IS NULL AND (NOT hidden OR is_inbox) AND CASE WHEN $1::uuid IS NULL THEN is_inbox ELSE id=$1 END",[id??null]);
  if(!q.rowCount)throw new TaxonomyError(409,"分类不存在或已归档");
  return q.rows[0].id as string;
 }
 
 router.get("/projects",async(req,res,next)=>{
  try {
-  const view=z.enum(["active","archived","deleted"]).default("active").parse(req.query.view);
+  const view=z.enum(["active","deleted"]).default("active").parse(req.query.view);
   const q=await pool.query(`SELECT ${projectColumns},count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed
    FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.deleted_at IS NULL
-   WHERE CASE $1 WHEN 'deleted' THEN p.deleted_at IS NOT NULL WHEN 'archived' THEN p.deleted_at IS NULL AND p.archived_at IS NOT NULL ELSE p.deleted_at IS NULL AND p.archived_at IS NULL END
+   WHERE (p.deleted_at IS NOT NULL)=($1='deleted')
    GROUP BY p.id ORDER BY p.created_at DESC,p.id`,[view]);
   res.json({projects:q.rows});
  }catch(e){next(e);}
@@ -461,20 +499,21 @@ router.post("/projects",async(req,res,next)=>{
 router.patch("/projects/:id",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const input=projectFields.partial().extend({archived:z.boolean().optional()}).strict()
-   .refine(value=>Object.keys(value).length>0).parse(req.body);
+  const input=projectFields.partial().extend({completeTasks:z.boolean().optional(),requestId:z.string().uuid().optional()}).strict()
+   .refine(value=>Object.keys(value).length>0&&(!value.completeTasks||value.status==="completed")&&(!value.requestId||value.status==="completed")).parse(req.body);
   await inTransaction(async client=>{
-   const q=await client.query("SELECT category_id,archived_at FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+   const q=await client.query("SELECT category_id FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
    if(!q.rowCount)throw new TaxonomyError(404,"项目不存在或已删除");
    const old=q.rows[0];
-   if(old.archived_at&&Object.keys(input).some(key=>key!=="archived"))throw new TaxonomyError(409,"请先恢复归档项目");
+   if(!(await newProjectAction(client,id,input.requestId)))return;
    const categoryId=input.categoryId&&input.categoryId.toLowerCase()!==old.category_id
     ?await projectCategory(client,input.categoryId):old.category_id;
    await client.query(`UPDATE personal_projects SET title=COALESCE($2,title),goal=COALESCE($3,goal),
     target_date=CASE WHEN $4 THEN $5 ELSE target_date END,status=COALESCE($6,status),category_id=$7,
-    archived_at=CASE $8::boolean WHEN true THEN COALESCE(archived_at,now()) WHEN false THEN NULL ELSE archived_at END,
-    updated_at=now() WHERE id=$1`,[id,input.title??null,input.goal??null,input.targetDate!==undefined,input.targetDate??null,input.status??null,categoryId,input.archived??null]);
+    updated_at=now() WHERE id=$1`,[id,input.title??null,input.goal??null,input.targetDate!==undefined,input.targetDate??null,input.status??null,categoryId]);
    if(input.tagIds)await replaceProjectTags(client,id,input.tagIds);
+   if(input.completeTasks)await client.query(`UPDATE tasks SET completed=true,in_progress=false,
+    completed_at=clock_timestamp(),updated_at=now() WHERE project_id=$1 AND deleted_at IS NULL AND NOT completed`,[id]);
   });
   res.json({ok:true});
  }catch(e){next(e);}
@@ -483,8 +522,16 @@ router.patch("/projects/:id",async(req,res,next)=>{
 router.delete("/projects/:id",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const q=await pool.query("UPDATE personal_projects SET deleted_at=now(),updated_at=now() WHERE id=$1 AND deleted_at IS NULL",[id]);
-  if(!q.rowCount)return res.status(404).json({error:"项目不存在或已删除"});
+  const {deleteTasks,requestId}=z.object({deleteTasks:z.boolean().default(false),requestId:z.string().uuid().optional()}).strict().parse(req.body??{});
+  await inTransaction(async client=>{
+   const q=await client.query("SELECT deleted_at FROM personal_projects WHERE id=$1 FOR UPDATE",[id]);
+   if(!q.rowCount)throw new TaxonomyError(404,"项目不存在");
+   if(!(await newProjectAction(client,id,requestId)))return;
+   if(q.rows[0].deleted_at)return;
+   await client.query("UPDATE personal_projects SET deleted_at=now(),updated_at=now() WHERE id=$1",[id]);
+   if(deleteTasks)await client.query(`UPDATE tasks SET deleted_at=now(),deleted_with_project=true,updated_at=now()
+    WHERE project_id=$1 AND deleted_at IS NULL`,[id]);
+  });
   res.status(204).end();
  }catch(e){next(e);}
 });
@@ -492,8 +539,14 @@ router.delete("/projects/:id",async(req,res,next)=>{
 router.post("/projects/:id/restore",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const q=await pool.query("UPDATE personal_projects SET deleted_at=NULL,updated_at=now() WHERE id=$1 AND deleted_at IS NOT NULL",[id]);
-  if(!q.rowCount)return res.status(404).json({error:"已删除项目不存在"});
+  await inTransaction(async client=>{
+   const q=await client.query("SELECT deleted_at FROM personal_projects WHERE id=$1 FOR UPDATE",[id]);
+   if(!q.rowCount)throw new TaxonomyError(404,"项目不存在");
+   if(!q.rows[0].deleted_at)return;
+   await client.query("UPDATE personal_projects SET deleted_at=NULL,updated_at=now() WHERE id=$1",[id]);
+   await client.query(`UPDATE tasks SET deleted_at=NULL,deleted_with_project=false,updated_at=now()
+    WHERE project_id=$1 AND deleted_with_project`,[id]);
+  });
   res.json({ok:true});
  }catch(e){next(e);}
 });
@@ -503,8 +556,8 @@ router.post("/projects/:id/tasks",async(req,res,next)=>{
   const id=z.string().uuid().parse(req.params.id);
   const input=projectTaskInput.parse(req.body);
   const task=await inTransaction(async client=>{
-   const q=await client.query("SELECT category_id FROM personal_projects WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL FOR UPDATE",[id]);
-   if(!q.rowCount)throw new TaxonomyError(409,"只能向未归档、未删除的项目添加任务");
+   const q=await client.query("SELECT category_id FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+   if(!q.rowCount)throw new TaxonomyError(409,"只能向未删除的项目添加任务");
    await client.query("SELECT pg_advisory_xact_lock(628031,6)");
    const category=await client.query("SELECT id FROM categories WHERE archived_at IS NULL AND (id=$1 OR is_inbox) ORDER BY is_inbox LIMIT 1",[q.rows[0].category_id]);
    const tags=await client.query(`SELECT t.id FROM tags t JOIN project_tags p ON p.tag_id=t.id
@@ -516,11 +569,36 @@ router.post("/projects/:id/tasks",async(req,res,next)=>{
  }catch(e){next(e);}
 });
 
+router.patch("/tasks/:id/project",async(req,res,next)=>{
+ try {
+  const id=z.string().uuid().parse(req.params.id);
+  const {projectId:destination}=z.object({projectId:z.string().uuid().transform(value=>value.toLowerCase()).nullable()}).strict().parse(req.body);
+  await inTransaction(async client=>{
+   await client.query("SELECT pg_advisory_xact_lock(628031,8)");
+   const current=await client.query("SELECT project_id FROM tasks WHERE id=$1 AND deleted_at IS NULL",[id]);
+   if(!current.rowCount)throw new TaxonomyError(404,"任务不存在");
+   const source=current.rows[0].project_id;
+   if(source===destination)return;
+   const ids=[source,destination].filter(Boolean);
+   const locked=await client.query("SELECT id,deleted_at FROM personal_projects WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[ids]);
+   if(destination&&!locked.rows.some(project=>project.id===destination&&!project.deleted_at))
+    throw new TaxonomyError(409,"请选择有效的项目");
+   const task=await client.query("SELECT depends_on FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+   if(!task.rowCount)throw new TaxonomyError(404,"任务不存在");
+   const dependents=await client.query("SELECT 1 FROM tasks WHERE project_id=$2 AND $1=ANY(depends_on) LIMIT 1",[id,source]);
+   if(task.rows[0].depends_on.length||dependents.rowCount)
+    throw new TaxonomyError(409,"任务存在项目内依赖，无法单独移出或转移");
+   await client.query("UPDATE tasks SET project_id=$2,updated_at=now() WHERE id=$1",[id,destination]);
+  });
+  res.json({ok:true});
+ }catch(e){next(e);}
+});
+
 router.post("/projects/:id/plan",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id);
  if(!id.success)return res.status(400).json({error:"项目编号无效"});
  try{
- const q=await pool.query('SELECT target_date FROM personal_projects WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL',[id.data]);
+ const q=await pool.query('SELECT target_date FROM personal_projects WHERE id=$1 AND deleted_at IS NULL',[id.data]);
  if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
  const target=scheduleDate.safeParse(q.rows[0].target_date);
  if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
@@ -538,7 +616,7 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(moves.data.some(m=>m.to<today))return res.status(400).json({error:"不能应用过去日期"});
  try{const c=await pool.connect();try{await c.query("BEGIN");
- const p=await c.query("SELECT target_date FROM personal_projects WHERE id=$1 AND archived_at IS NULL AND deleted_at IS NULL FOR UPDATE",[id.data]);
+ const p=await c.query("SELECT target_date FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id.data]);
  const target=scheduleDate.safeParse(p.rows[0]?.target_date);
  const projectTasks=await c.query('SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress",deleted_at FROM tasks WHERE project_id=$1 ORDER BY id FOR UPDATE',[id.data]);
  const activeTasks=projectTasks.rows.filter(row=>row.deleted_at===null);
@@ -555,13 +633,5 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}
 });
 
-const flexibleGoalInput=z.object({id:z.string().uuid(),title:z.string().trim().min(1).max(240),cycle:z.enum(["day","week","month"]),targetCount:z.number().int().min(1).max(1000),repeat:z.boolean().default(false),priority:z.enum(["low","medium","high"]).default("medium"),estimatedMinutes:minutesSchema});
-function flexibleToday(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
-const flexiblePeriodSQL="CASE cycle WHEN 'day' THEN $1::date WHEN 'week' THEN date_trunc('week',$1::date::timestamp)::date ELSE date_trunc('month',$1::date::timestamp)::date END";
-router.get("/flexible-goals",async(req,res,next)=>{try{const q=await pool.query(`WITH g AS (SELECT *,${flexiblePeriodSQL} AS period_start,CASE cycle WHEN 'day' THEN start_date WHEN 'week' THEN date_trunc('week',start_date::timestamp)::date ELSE date_trunc('month',start_date::timestamp)::date END AS first_period FROM flexible_goals WHERE NOT archived AND start_date<=$1::date) SELECT g.id,g.title,g.cycle,g.target_count AS "targetCount",g.repeat_goal AS repeat,g.priority,g.paused,g.estimated_minutes AS "estimatedMinutes",g.period_start::text AS "periodStart",COALESCE(p.completed_count,0) AS "completedCount" FROM g LEFT JOIN flexible_goal_progress p ON p.goal_id=g.id AND p.period_start=g.period_start WHERE g.repeat_goal OR g.first_period=g.period_start ORDER BY g.created_at DESC`,[scheduleDate.safeParse(req.query.date).success?String(req.query.date):flexibleToday()]);res.json({goals:q.rows});}catch(e){next(e);}});
-router.post("/flexible-goals",async(req,res,next)=>{const p=flexibleGoalInput.safeParse(req.body);if(!p.success)return res.status(400).json({error:"灵活任务数据无效"});const g=p.data;try{await pool.query("INSERT INTO flexible_goals(id,title,cycle,target_count,repeat_goal,start_date,priority,estimated_minutes) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",[g.id,g.title,g.cycle,g.targetCount,g.repeat,flexibleToday(),g.priority,g.estimatedMinutes??null]);res.status(201).json({id:g.id});}catch(e){next(e);}});
-router.patch("/flexible-goals/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id),p=flexibleGoalInput.omit({id:true,cycle:true}).extend({paused:z.boolean()}).safeParse(req.body);if(!id.success||!p.success)return res.status(400).json({error:"目标数据无效"});const g=p.data;try{const q=await pool.query("UPDATE flexible_goals SET title=$2,target_count=$3,repeat_goal=$4,priority=$5,estimated_minutes=$6,paused=$7 WHERE id=$1 AND NOT archived RETURNING id",[id.data,g.title,g.targetCount,g.repeat,g.priority,g.estimatedMinutes??null,g.paused]);if(!q.rowCount)return res.status(404).json({error:"目标不存在"});res.json({ok:true});}catch(e){next(e);}});
-router.delete("/flexible-goals/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"目标编号无效"});try{const q=await pool.query("UPDATE flexible_goals SET archived=true WHERE id=$1 AND NOT archived RETURNING id",[id.data]);if(!q.rowCount)return res.status(404).json({error:"目标不存在"});res.json({ok:true});}catch(e){next(e);}});
-router.post("/flexible-goals/:id/progress",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id),p=z.object({delta:z.union([z.literal(1),z.literal(-1)]),periodStart:scheduleDate}).safeParse(req.body);if(!id.success||!p.success)return res.status(400).json({error:"进度数据无效"});try{const c=await pool.connect();try{await c.query("BEGIN");const q=await c.query(`SELECT ${flexiblePeriodSQL}::text AS period,repeat_goal,CASE cycle WHEN 'day' THEN start_date WHEN 'week' THEN date_trunc('week',start_date::timestamp)::date ELSE date_trunc('month',start_date::timestamp)::date END::text AS first FROM flexible_goals WHERE id=$2 AND NOT paused AND NOT archived AND start_date<=$1::date FOR UPDATE`,[flexibleToday(),id.data]);const g=q.rows[0];if(!g||(!g.repeat_goal&&g.first!==g.period)||g.period!==p.data.periodStart){await c.query("ROLLBACK");return res.status(409).json({error:"目标不存在或周期已变化，请刷新"});}const v=await c.query("INSERT INTO flexible_goal_progress(goal_id,period_start,completed_count) VALUES($1,$2,GREATEST(0,$3::integer)) ON CONFLICT(goal_id,period_start) DO UPDATE SET completed_count=LEAST(100000,GREATEST(0,flexible_goal_progress.completed_count+$3::integer)) RETURNING completed_count AS \"completedCount\"",[id.data,g.period,p.data.delta]);await c.query("COMMIT");res.json(v.rows[0]);}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}});
-router.get("/flexible-goals/:id/history",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"目标编号无效"});try{const q=await pool.query('SELECT period_start::text AS "periodStart",completed_count AS "completedCount" FROM flexible_goal_progress WHERE goal_id=$1 ORDER BY period_start DESC LIMIT 100',[id.data]);res.json({history:q.rows});}catch(e){next(e);}});
+router.use(goalRouter);
 router.use(taxonomyErrorHandler);
