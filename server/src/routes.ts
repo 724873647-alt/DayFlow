@@ -389,6 +389,19 @@ async function planningLoads(db:Pick<PoolClient,"query">,p:z.infer<typeof capaci
 
  return {days,reservations,reserveByDate,duration};
 }
+router.post("/planning/capacity",async(req,res,next)=>{
+ const input=balanceInput.safeParse(req.body);if(!input.success)return res.status(400).json({error:"日期无效"});
+ const {start,end,timeZone}=input.data,today=planningToday(timeZone);
+ const span=(Date.parse(end)-Date.parse(start))/86400000;if(span<0||span>30||end<today)return res.status(400).json({error:"请选择未来或当前的最多31天"});
+ try{
+ const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
+ const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
+ const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
+ const {days}=await planningLoads(pool,p,rows,dates,today,timeZone,new Set<string>());
+ res.json({days});
+ }catch(e){next(e);}
+});
 router.post("/planning/balance",async(req,res,next)=>{
  const input=balanceInput.safeParse(req.body);if(!input.success)return res.status(400).json({error:"日期无效"});
  const {start,end,useAI,timeZone}=input.data,today=planningToday(timeZone);
