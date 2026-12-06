@@ -27,6 +27,23 @@ describe("calendar dates",()=>{
  expect(calendarDate({...t,completed:false,completedAt:null},"actual")).toBeNull();
  expect(calendarDate({...t,completedAt:"2026-12-07T12:00:00"},"actual")).toBe("2026-12-07");
  });
+ it("uses local dates across UTC midnight and daylight saving transitions",()=>{
+ const original=process.env.TZ;
+ try {
+ for(const [zone,expected] of [["UTC","2026-03-28"],["Europe/Amsterdam","2026-03-29"],["Asia/Shanghai","2026-03-29"]]){
+ process.env.TZ=zone;
+ const t=task("boundary",{completed:true,completedAt:"2026-03-28T23:30:00Z",plannedDate:"2026-03-28"});
+ expect(calendarDate(t,"actual")).toBe(expected);
+ expect(calendarDate(t,"plan")).toBe("2026-03-28");
+ }
+ process.env.TZ="Europe/Amsterdam";
+ for(const instant of ["2026-03-29T00:59:59Z","2026-03-29T01:00:00Z","2026-10-25T00:59:59Z","2026-10-25T01:00:00Z"]){
+ expect(calendarDate(task("dst",{completed:true,completedAt:instant}),"actual")).toBe(instant.slice(0,10));
+ }
+ } finally {
+ if(original===undefined)delete process.env.TZ;else process.env.TZ=original;
+ }
+ });
  it("uses the same date membership for day week and month ranges",()=>{
  const t=task("done",{completed:true,completedAt:"2026-12-06T12:00:00"});
  for(const dates of [["2026-12-06"],Array.from({length:7},(_,i)=>"2026-12-0"+(i+1)),Array.from({length:31},(_,i)=>"2026-12-"+String(i+1).padStart(2,"0"))]){
