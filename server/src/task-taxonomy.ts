@@ -9,13 +9,13 @@ export const taskTaxonomyFields = {
 };
 
 const categoryColumns = 'id,name,parent_id AS "parentId",is_inbox AS "isInbox",archived_at AS "archivedAt"';
-const tagColumns = 'id,name,archived_at AS "archivedAt"';
+const tagColumns = 'id,name,archived_at AS "archivedAt",recommended';
 const name = z.string().trim().min(1).max(80);
 const id = z.string().uuid().transform(value => value.toLowerCase());
 const edit = z.object({ name: name.optional(), archived: z.boolean().optional() }).strict()
   .refine(value => Object.keys(value).length > 0);
 
-class TaxonomyError extends Error {
+export class TaxonomyError extends Error {
   constructor(readonly status: number, message: string) {
     super(message);
   }
@@ -49,20 +49,28 @@ export async function inTransaction<T>(operation: (client: PoolClient) => Promis
 }
 
 export async function replaceTaskTags(client: PoolClient, taskId: string, tagIds: string[]) {
+  await replaceTags(client, "task_tags", "task_id", taskId, tagIds);
+}
+
+export async function replaceProjectTags(client: PoolClient, projectId: string, tagIds: string[]) {
+  await replaceTags(client, "project_tags", "project_id", projectId, tagIds);
+}
+
+async function replaceTags(client: PoolClient, table: "task_tags" | "project_tags", key: "task_id" | "project_id", ownerId: string, tagIds: string[]) {
   // Only new associations require an active tag. Existing archived links remain editable.
   const additions = await client.query<{ id: string }>(`
     SELECT id FROM tags WHERE id=ANY($2::uuid[]) AND archived_at IS NULL
-    AND NOT EXISTS (SELECT 1 FROM task_tags WHERE task_id=$1 AND tag_id=tags.id)
+    AND NOT EXISTS (SELECT 1 FROM ${table} WHERE ${key}=$1 AND tag_id=tags.id)
     ORDER BY id FOR SHARE
-  `, [taskId, tagIds]);
+  `, [ownerId, tagIds]);
   const existing = await client.query<{ count: number }>(
-    "SELECT count(*)::int AS count FROM task_tags WHERE task_id=$1 AND tag_id=ANY($2::uuid[])", [taskId, tagIds],
+    `SELECT count(*)::int AS count FROM ${table} WHERE ${key}=$1 AND tag_id=ANY($2::uuid[])`, [ownerId, tagIds],
   );
   if (existing.rows[0].count + additions.rows.length !== tagIds.length) {
     throw new TaxonomyError(409, "标签不存在或已归档");
   }
-  await client.query("DELETE FROM task_tags WHERE task_id=$1 AND NOT (tag_id=ANY($2::uuid[]))", [taskId, tagIds]);
-  await client.query("INSERT INTO task_tags(task_id,tag_id) SELECT $1,unnest($2::uuid[])", [taskId, additions.rows.map(tag => tag.id)]);
+  await client.query(`DELETE FROM ${table} WHERE ${key}=$1 AND NOT (tag_id=ANY($2::uuid[]))`, [ownerId, tagIds]);
+  await client.query(`INSERT INTO ${table}(${key},tag_id) SELECT $1,unnest($2::uuid[])`, [ownerId, additions.rows.map(tag => tag.id)]);
 }
 
 export const taxonomyRouter = Router();

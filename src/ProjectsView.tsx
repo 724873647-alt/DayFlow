@@ -1,0 +1,236 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { Task } from "./App";
+import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
+
+const statuses = { active: "进行中", paused: "已暂停", completed: "已完成" };
+type Status = keyof typeof statuses;
+type View = "active" | "archived" | "deleted";
+type Project = TaskClassification & {
+  id: string; title: string; goal: string; targetDate: string | null; status: Status;
+  deletedAt: string | null; archivedAt: string | null; total: number; completed: number;
+};
+type ProjectDetail = {
+  project: Project & {
+    conversation: { role: string; content: string }[];
+    sources: { title: string; url: string; retrievedAt: string }[];
+  };
+  tasks: Task[];
+  deletedTasks: Task[];
+};
+type ProjectDraft = TaskClassification & { title: string; goal: string; targetDate: string; status: Status };
+
+export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, renderPlan }: {
+  api: string; online: boolean; tasks: Task[]; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
+  onReload: () => Promise<void>; onEditTask: (task: Task) => void;
+  renderPlan: (id: string, target: string | null) => ReactNode;
+}) {
+  const [view, setView] = useState<View>("active");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<ProjectDetail | null>(null);
+  const [editor, setEditor] = useState<Project | "new" | null>(null);
+  const [title, setTitle] = useState("");
+  const [version, setVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function request(path: string, method = "GET", body?: object, signal?: AbortSignal) {
+    const response = await fetch(api + path, {
+      method, signal, headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = response.status === 204 ? undefined : await response.json();
+    if (!response.ok) throw Error(data?.error || "操作失败，请重试");
+    return data;
+  }
+
+  useEffect(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    const path = selected ? "/projects/" + selected : "/projects?view=" + view;
+    request(path, "GET", undefined, controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      if (selected) setDetail(data);
+      else setProjects(data.projects);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause.message);
+    });
+    return () => controller.abort();
+  }, [api, online, selected, view, tasks, version]);
+
+  async function mutate(path: string, method: string, body?: object, refreshTasks = false) {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await request(path, method, body);
+      setVersion(value => value + 1);
+      if (refreshTasks) await onReload().catch(() => setError("已保存，请刷新任务列表"));
+      return data;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(operation: () => Promise<unknown>) {
+    try { await operation(); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
+  }
+
+  function open(id: string | null) {
+    setSelected(id);
+    setDetail(null);
+    setTitle("");
+    setError("");
+  }
+
+  const project = detail?.project;
+  const editable = Boolean(project && !project.archivedAt && !project.deletedAt);
+  const projectPath = "/projects/" + selected;
+
+  return <section className="projects-view">
+    <div className="page-heading">
+      <h1>我的事务</h1>
+      {!selected && <button className="primary-button" disabled={!online || busy} onClick={() => setEditor("new")}>新建项目</button>}
+    </div>
+    {!online && <p>数据库未连接。</p>}
+    {error && <p role="alert">{error}</p>}
+    {selected ? <>
+      <button className="text-button" disabled={busy} onClick={() => open(null)}>返回项目列表</button>
+      {project && detail && <>
+        <h2>{project.title}</h2>
+        {project.goal && <p>{project.goal}</p>}
+        <p>{project.deletedAt ? "已删除" : project.archivedAt ? "已归档" : statuses[project.status]}
+          {" · "}{project.targetDate ?? "未设置目标日期"}
+          {" · 已完成 "}{detail.tasks.filter(task => task.completed).length}/{detail.tasks.length}
+        </p>
+        {editable && <div className="project-actions">
+          <button className="text-button" disabled={busy} onClick={() => setEditor(project)}>编辑项目</button>
+          <label>状态 <select aria-label="项目状态" value={project.status} disabled={busy}
+            onChange={event => void run(() => mutate(projectPath, "PATCH", { status: event.target.value }))}>
+            {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+        </div>}
+        <h3>项目任务</h3>
+        {editable && <form className="project-actions" onSubmit={event => {
+          event.preventDefault();
+          if (!title.trim() || busy) return;
+          void run(async () => {
+            await mutate(projectPath + "/tasks", "POST", { id: crypto.randomUUID(), title }, true);
+            setTitle("");
+          });
+        }}>
+          <input aria-label="子任务名称" placeholder="添加任务" maxLength={240} value={title} onChange={event => setTitle(event.target.value)}/>
+          <button className="primary-button" disabled={busy || !title.trim()}>添加子任务</button>
+        </form>}
+        {detail.tasks.map(task => <div key={task.id} className="project-task">
+          <label>
+            <input type="checkbox" checked={task.completed} disabled={!editable || busy}
+              onChange={event => void run(() => mutate("/lightweight-tasks/" + task.id, "PATCH", { status: event.target.checked ? "done" : "pending" }, true))}/>
+            {task.title}
+          </label>
+          <small>{task.category || "收件箱"}</small>
+          {editable && <>
+            <button className="text-button" disabled={busy} onClick={() => onEditTask(task)}>编辑任务</button>
+            <button className="text-button" disabled={busy} onClick={() => void run(() => mutate("/tasks/" + task.id, "DELETE", undefined, true))}>删除子任务</button>
+          </>}
+        </div>)}
+        {detail.deletedTasks.length > 0 && <details>
+          <summary>已删除的子任务</summary>
+          {detail.deletedTasks.map(task => <div className="project-task" key={task.id}>
+            <span>{task.title}</span>
+            {editable && <button className="text-button" disabled={busy}
+              onClick={() => void run(() => mutate("/tasks/" + task.id + "/restore", "POST", {}, true))}>恢复子任务</button>}
+          </div>)}
+        </details>}
+        {editable && renderPlan(project.id, project.targetDate)}
+        {project.sources.length > 0 && <details><summary>调查资料</summary>
+          {project.sources.map((source, index) => <p key={index}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a> · {source.retrievedAt}</p>)}
+        </details>}
+        {project.conversation.length > 0 && <details><summary>历史对话</summary>
+          {project.conversation.map((entry, index) => <p key={index} style={{ whiteSpace: "pre-wrap" }}>{entry.role === "user" ? "我" : "秘书"}：{entry.content}</p>)}
+        </details>}
+        <details className="project-lifecycle">
+          <summary>项目管理</summary>
+          {project.deletedAt ? <button className="text-button" disabled={busy}
+            onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}); open(null); })}>恢复已删除项目</button>
+            : <>
+              <button className="text-button" disabled={busy}
+                onClick={() => void run(async () => { await mutate(projectPath, "PATCH", { archived: !project.archivedAt }); open(null); })}>
+                {project.archivedAt ? "恢复归档项目" : "归档项目"}
+              </button>
+              <button className="text-button" disabled={busy} onClick={() => {
+                if (window.confirm("删除此项目？关联任务仍会保留在任务清单中。")) {
+                  void run(async () => { await mutate(projectPath, "DELETE"); open(null); });
+                }
+              }}>删除项目</button>
+            </>}
+        </details>
+      </>}
+    </> : <>
+      <label>项目列表 <select aria-label="项目列表" value={view} onChange={event => {
+        setProjects([]); setView(event.target.value as View); setError("");
+      }}>
+        <option value="active">当前项目</option><option value="archived">已归档</option><option value="deleted">已删除</option>
+      </select></label>
+      {projects.map(item => <div className="project-card" key={item.id}>
+        <button className="text-button" onClick={() => open(item.id)}>{item.title}</button>
+        <p>{statuses[item.status]} · {item.completed}/{item.total} 项已完成{item.targetDate ? " · " + item.targetDate : ""}</p>
+        <progress aria-label="项目进度" max={Math.max(1, item.total)} value={item.completed}/>
+      </div>)}
+    </>}
+    {editor && <ProjectEditor project={editor === "new" ? null : editor} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
+      onClose={() => setEditor(null)} onSave={async draft => {
+        const body = { ...draft, targetDate: draft.targetDate || null };
+        if (editor === "new") {
+          const id = crypto.randomUUID();
+          await mutate("/projects", "POST", { ...body, id });
+          setView("active"); open(id);
+        } else {
+          await mutate("/projects/" + editor.id, "PATCH", {
+            ...body, categoryId: draft.categoryId === editor.categoryId ? undefined : draft.categoryId,
+            tagIds: draft.tagIds === editor.tagIds ? undefined : draft.tagIds,
+          });
+        }
+        setEditor(null);
+      }}/>}
+  </section>;
+}
+
+function ProjectEditor({ project, taxonomy, tagPending, onCreateTag, onClose, onSave }: {
+  project: Project | null; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
+  onClose: () => void; onSave: (draft: ProjectDraft) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<ProjectDraft>({
+    title: project?.title ?? "", goal: project?.goal ?? "", targetDate: project?.targetDate ?? "",
+    status: project?.status ?? "active", categoryId: project?.categoryId, tagIds: project?.tagIds,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const heading = project ? "编辑项目" : "新建项目";
+  return <div className="modal-backdrop">
+    <form className="modal taxonomy-modal project-editor" role="dialog" aria-modal="true" aria-label={heading}
+      onSubmit={async event => {
+        event.preventDefault();
+        if (busy || tagPending || !draft.title.trim()) return;
+        setBusy(true); setError("");
+        try { await onSave(draft); }
+        catch (cause) { setError(cause instanceof Error ? cause.message : "保存失败"); }
+        finally { setBusy(false); }
+      }}>
+      <h2>{heading}</h2>
+      <label>项目名称<input autoFocus required maxLength={240} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
+      <details>
+        <summary>项目详情</summary>
+        <label>项目目标<textarea maxLength={12000} value={draft.goal} onChange={event => setDraft({ ...draft, goal: event.target.value })}/></label>
+        <label>目标日期<input type="date" value={draft.targetDate} onChange={event => setDraft({ ...draft, targetDate: event.target.value })}/></label>
+        <ClassificationFields taxonomy={taxonomy} value={draft} onCreateTag={onCreateTag}
+          onChange={value => setDraft(current => ({ ...current, categoryId: value.categoryId, tagIds: value.tagIds }))}/>
+      </details>
+      {error && <p role="alert">{error}</p>}
+      <div className="project-actions">
+        <button className="primary-button" disabled={busy || tagPending || !draft.title.trim()}>保存项目</button>
+        <button type="button" className="text-button" disabled={busy} onClick={onClose}>取消</button>
+      </div>
+    </form>
+  </div>;
+}

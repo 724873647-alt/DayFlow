@@ -117,4 +117,26 @@ $$;
 CREATE TRIGGER tasks_assign_category BEFORE INSERT OR UPDATE OF category,category_id ON tasks
  FOR EACH ROW EXECUTE FUNCTION assign_task_category();
 ` },
+  { version: 7, name: 'project-lifecycle-and-tag-recommendations', sql: `
+ALTER TABLE tags ADD COLUMN recommended boolean NOT NULL DEFAULT false;
+INSERT INTO tags(name,recommended) VALUES
+ ('知识输入',true),('知识输出',true),('出卖时间赚钱',true),('技能提升',true),('兴趣',true),('副业',true)
+ ON CONFLICT (lower(name)) DO UPDATE SET recommended=true;
+
+ALTER TABLE personal_projects
+ ADD COLUMN status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','completed')),
+ ADD COLUMN updated_at timestamptz,
+ ADD COLUMN archived_at timestamptz,
+ ADD COLUMN deleted_at timestamptz,
+ ADD COLUMN category_id uuid REFERENCES categories(id) ON DELETE RESTRICT;
+UPDATE personal_projects SET updated_at=created_at,
+ category_id=(SELECT id FROM categories WHERE is_inbox);
+ALTER TABLE personal_projects ALTER COLUMN updated_at SET NOT NULL,
+ ALTER COLUMN updated_at SET DEFAULT now(), ALTER COLUMN category_id SET NOT NULL;
+CREATE TABLE project_tags (
+ project_id uuid NOT NULL REFERENCES personal_projects(id) ON DELETE RESTRICT,
+ tag_id uuid NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+ PRIMARY KEY(project_id,tag_id)
+);
+` },
 ];
