@@ -412,7 +412,8 @@ router.post("/planning/balance",async(req,res,next)=>{
 const balanceApply=z.array(z.object({id:z.string().uuid(),from:scheduleDate.nullable(),to:scheduleDate})).min(1).max(500).refine(v=>new Set(v.map(t=>t.id)).size===v.length);
 router.post("/planning/apply",async(req,res,next)=>{
  const parsed=balanceApply.safeParse(req.body?.moves);if(!parsed.success)return res.status(400).json({error:"调整数据无效"});
- const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});
+ const today=planningToday(zone.data);
  if(parsed.data.some(t=>t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
  try{const client=await pool.connect();try{await client.query("BEGIN");for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
 });
