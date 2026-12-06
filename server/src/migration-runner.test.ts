@@ -578,6 +578,28 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await request("/planning/capacity","POST",{...range,timeZone:"Invalid/Zone"})).status).toBe(400);
     });
 
+    it("counts completed effort on the actual local date and preserves goal effort after pause", async () => {
+      await runMigrations(pool,migrations);
+      const timeZone="UTC";
+      const today=(await pool.query("SELECT (now() AT TIME ZONE 'UTC')::date::text AS today")).rows[0].today;
+      const range={start:today,end:today,timeZone};
+      expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(200),buffer:30,unknown:30})).status).toBe(200);
+      const t=task({plannedDate:date,estimatedMinutes:60,actualMinutes:25,completed:true});
+      expect((await request("/tasks","POST",t)).status).toBe(201);
+      const load=async()=>{const r=await request("/planning/capacity","POST",range);expect(r.status).toBe(200);return r.data.days[0].load;};
+      expect(await load()).toBe(25);
+      const id=randomUUID(),path="/flexible-goals/"+id;
+      expect((await request("/flexible-goals","POST",{id,title:"Capacity goal",cycle:"day",repeat:true,targetCount:2,estimatedMinutes:20,timeZone})).status).toBe(201);
+      expect(await load()).toBe(65);
+      const goal=(await request("/flexible-goals?date="+today)).data.goals.find((g:{id:string})=>g.id===id);
+      expect((await request(path+"/progress","POST",{requestId:randomUUID(),periodStart:goal.periodStart,delta:1})).status).toBe(200);
+      expect(await load()).toBe(65);
+      expect((await request(path,"PATCH",{paused:true})).status).toBe(200);
+      expect(await load()).toBe(45);
+      expect((await request("/tasks/"+t.id,"PATCH",{completed:false})).status).toBe(200);
+      expect(await load()).toBe(20);
+    });
+
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
       await runMigrations(pool, migrations);
       const t = task({ plannedDate: date });
