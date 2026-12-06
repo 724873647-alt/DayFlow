@@ -331,7 +331,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  try{
  const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL')).rows as BalanceTask[];
+ const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\')))')).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
@@ -346,7 +346,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  }catch{reason="AI 暂不可用，已使用免费规则";}}else reason="AI 未配置，已使用免费规则";
  }
  const ids=new Set(candidates.map(t=>t.id)),duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
- const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.filter(t=>t.plannedDate===date&&!ids.has(t.id)).reduce((n,t)=>n+duration(t),0)};});
+ const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.filter(t=>t.plannedDate===date&&!t.completed&&!ids.has(t.id)).reduce((n,t)=>n+duration(t),0)};});
  // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
  const flexible=(await pool.query(`WITH versions AS (
   SELECT *,lead(effective_date) OVER(PARTITION BY goal_id ORDER BY effective_date) AS next_effective
@@ -401,7 +401,7 @@ router.post("/planning/apply",async(req,res,next)=>{
  const parsed=balanceApply.safeParse(req.body?.moves);if(!parsed.success)return res.status(400).json({error:"调整数据无效"});
  const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(parsed.data.some(t=>t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
- try{const client=await pool.connect();try{await client.query("BEGIN");for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
+ try{const client=await pool.connect();try{await client.query("BEGIN");for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
 });
 
 const secretaryInput=z.object({messages:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().trim().min(1).max(12000)})).min(1).max(24),today:scheduleDate,allowSearch:z.boolean().default(false)}).refine(v=>v.messages[v.messages.length-1].role==="user"&&v.messages.reduce((n,m)=>n+m.content.length,0)<=48000);
