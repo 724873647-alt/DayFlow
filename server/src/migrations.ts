@@ -236,4 +236,8 @@ CREATE FUNCTION goal_period_start(value date, cycle text) RETURNS date
  ELSE date_trunc('month',value::timestamp)::date END
  $$;
 ` },
+  { version: 9, name: "task_actual_duration", sql: `
+ALTER TABLE tasks ADD COLUMN actual_minutes integer CHECK (actual_minutes BETWEEN 0 AND 10080);
+CREATE INDEX tasks_completed_at_idx ON tasks(completed_at) WHERE deleted_at IS NULL AND completed AND completed_at IS NOT NULL;
+` },
 ];
