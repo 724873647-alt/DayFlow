@@ -41,7 +41,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
   });
 
   it("installs the original tables and taxonomy tables and records each version only once", async () => {
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     const { rows } = await pool.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename",
     );
@@ -49,11 +49,11 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       "auth_credential_state", "auth_sessions", "capacity_preferences", "categories", "daily_schedules",
       "dayflow_schema_migrations", "flexible_goal_events", "flexible_goal_progress", "flexible_goal_tags",
       "flexible_goal_versions", "flexible_goals", "personal_projects",
-      "plans", "project_action_requests", "project_tags", "reflections", "tags", "task_tags", "tasks", "time_preferences",
+      "plans", "project_action_requests", "project_tags", "reflections", "tags", "task_completion_history", "task_tags", "tasks", "time_preferences",
     ]);
     const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
     const first = (await pool.query(history)).rows;
-    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     for (const row of first) {
       expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
       expect(row.applied_at).toBeInstanceOf(Date);
@@ -70,7 +70,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     const sessions = postgresSessionStore(pool);
     await sessions.create("legacy-token-hash", generation, new Date(Date.now() + 60_000), "");
 
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect((await pool.query("SELECT title, estimated_minutes FROM tasks WHERE id = $1", [taskId])).rows)
       .toEqual([{ title: "legacy", estimated_minutes: 30 }]);
     expect(await activateCredentials(pool, "legacy-fingerprint")).toBe(generation);
@@ -83,7 +83,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     await expect(runMigrations(pool, invalid)).rejects.toThrow("Migration 3 (broken) failed");
     expect((await pool.query("SELECT to_regclass('tasks') AS tasks")).rows[0].tasks).toBeNull();
     expect((await pool.query("SELECT version FROM dayflow_schema_migrations")).rows).toEqual([{ version: 1 }]);
-    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
   });
 
   it("upgrades version 5 and preserves legacy names, IDs and history while seeding the complete taxonomy", async () => {
@@ -177,7 +177,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     await pool.query("INSERT INTO personal_projects(id,title,goal,category_id,archived_at) VALUES($1,'旧项目','',$2,now())",[project,child.id]);
     await pool.query("INSERT INTO flexible_goals(id,title,cycle,target_count,start_date) VALUES($1,'旧目标','week',3,'2025-01-08')",[goal]);
     await pool.query("INSERT INTO flexible_goal_progress VALUES($1,'2025-01-06',4)",[goal]);
-    expect(await runMigrations(pool,migrations)).toEqual([8, 9]);
+    expect(await runMigrations(pool,migrations)).toEqual([8, 9, 10]);
     expect(await runMigrations(pool,migrations)).toEqual([]);
     expect((await pool.query(history)).rows.slice(0,7)).toEqual(before);
     expect((await pool.query("SELECT category_id,previous_category_id FROM tasks WHERE id=$1",[task])).rows[0])
@@ -261,7 +261,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       await pool.query("INSERT INTO tasks(id,title,completed) VALUES($1,$2,true)", [old.id, old.title]);
       const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
       const previous = (await pool.query(history)).rows;
-      expect(await runMigrations(pool, migrations)).toEqual([5, 6, 7, 8, 9]);
+      expect(await runMigrations(pool, migrations)).toEqual([5, 6, 7, 8, 9, 10]);
       expect((await pool.query(history)).rows.slice(0, 4)).toEqual(previous);
       expect((await pool.query("SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='tasks' AND column_name IN ('completed_at','deleted_at') ORDER BY column_name")).rows)
         .toEqual(["completed_at", "deleted_at"].map(column_name => ({
@@ -281,7 +281,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       const t=task();
       await pool.query("INSERT INTO tasks(id,title,completed,completed_at,estimated_minutes) VALUES($1,$2,true,clock_timestamp(),25)",[t.id,t.title]);
       const before=(await pool.query("SELECT completed_at,estimated_minutes FROM tasks WHERE id=$1",[t.id])).rows[0];
-      expect(await runMigrations(pool,migrations)).toEqual([9]);
+      expect(await runMigrations(pool,migrations)).toEqual([9, 10]);
       expect(await runMigrations(pool,migrations)).toEqual([]);
       const path="/tasks/"+t.id, light="/lightweight-tasks/"+t.id;
       const read=async()=> (await request("/tasks")).data.tasks.find((row:{id:string})=>row.id===t.id);
@@ -298,6 +298,31 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await request(path+"/restore","POST",{})).data.task).toMatchObject({actualMinutes:35,estimatedMinutes:25});
       expect((await request(light,"PATCH",{actualMinutes:0})).data.task.actualMinutes).toBe(0);
       expect((await request(light,"PATCH",{actualMinutes:null})).data.task.actualMinutes).toBeNull();
+    });
+
+    it("preserves V9 completion history across undo, repeat, edits and soft deletion", async () => {
+      await runMigrations(pool,migrations.slice(0,9));
+      const t=task(), unknown=task();
+      await pool.query("INSERT INTO tasks(id,title,completed,completed_at,actual_minutes) VALUES($1,$2,true,clock_timestamp(),NULL),($3,$4,true,NULL,NULL)",[t.id,t.title,unknown.id,unknown.title]);
+      expect(await runMigrations(pool,migrations)).toEqual([10]);
+      expect(await runMigrations(pool,migrations)).toEqual([]);
+      const history=async()=> (await pool.query("SELECT completed_at,revoked_at,actual_minutes FROM task_completion_history WHERE task_id=$1 ORDER BY id",[t.id])).rows;
+      expect(await history()).toMatchObject([{revoked_at:null,actual_minutes:null}]);
+      expect((await pool.query("SELECT id FROM task_completion_history WHERE task_id=$1",[unknown.id])).rowCount).toBe(0);
+      const path="/tasks/"+t.id, light="/lightweight-tasks/"+t.id;
+      expect((await request(path,"PATCH",{actualMinutes:30})).status).toBe(200);
+      expect((await request(light,"PATCH",{status:"done"})).status).toBe(200);
+      expect(await history()).toMatchObject([{revoked_at:null,actual_minutes:30}]);
+      expect((await request(light,"PATCH",{status:"pending"})).status).toBe(200);
+      expect(await history()).toMatchObject([{revoked_at:expect.any(Date),actual_minutes:30}]);
+      expect((await request(light,"PATCH",{status:"done"})).status).toBe(200);
+      expect((await request(path,"PATCH",{actualMinutes:45})).status).toBe(200);
+      expect((await request(light,"PATCH",{plannedDate:date})).status).toBe(200);
+      const before=await history();
+      expect(before).toMatchObject([{revoked_at:expect.any(Date),actual_minutes:30},{revoked_at:null,actual_minutes:45}]);
+      expect((await request(path,"DELETE")).status).toBe(204);
+      expect((await request(path+"/restore","POST",{})).status).toBe(200);
+      expect(await history()).toEqual(before);
     });
 
     it("guards deleted tasks and sync with authentication and request origin validation", async () => {
