@@ -323,16 +323,18 @@ router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
  } catch(e){next(e);}
 });
 
-const balanceInput=z.object({start:scheduleDate,end:scheduleDate,useAI:z.boolean().default(false)});
+const planningZone=z.string().max(100).refine(zone=>{try{new Intl.DateTimeFormat("en",{timeZone:zone});return true;}catch{return false;}}).default("UTC");
+function planningToday(zone:string){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());return ["year","month","day"].map(type=>parts.find(p=>p.type===type)!.value).join("-");}
+const balanceInput=z.object({start:scheduleDate,end:scheduleDate,useAI:z.boolean().default(false),timeZone:planningZone});
 type BalanceTask={id:string;title:string;dueDate:string|null;plannedDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null;actualMinutes:number|null;completionDate:string|null;completed:boolean;inProgress:boolean};
 router.post("/planning/balance",async(req,res,next)=>{
  const input=balanceInput.safeParse(req.body);if(!input.success)return res.status(400).json({error:"日期无效"});
- const {start,end,useAI}=input.data,now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ const {start,end,useAI,timeZone}=input.data,today=planningToday(timeZone);
  const span=(Date.parse(end)-Date.parse(start))/86400000;if(span<0||span>30||end<today)return res.status(400).json({error:"请选择未来或当前的最多31天"});
  try{
  const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",completed_at::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\')))')).rows as BalanceTask[];
+ const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
