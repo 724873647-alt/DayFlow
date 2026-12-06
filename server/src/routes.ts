@@ -640,9 +640,9 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
 router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id),moves=balanceApply.safeParse(req.body?.moves);
  if(!id.success||!moves.success)return res.status(400).json({error:"调整数据无效"});
- const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});const today=planningToday(zone.data);
  if(moves.data.some(m=>m.to<today))return res.status(400).json({error:"不能应用过去日期"});
- try{const c=await pool.connect();try{await c.query("BEGIN");
+ try{const c=await pool.connect();try{await c.query("BEGIN");await c.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");
  const p=await c.query("SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id.data]);
  if(p.rows[0]?.status!=="active"){await c.query("ROLLBACK");return res.status(409).json({error:"项目已暂停、完成或删除，请重新生成建议"});}
  const target=scheduleDate.safeParse(p.rows[0]?.target_date);
@@ -657,6 +657,11 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  const dates=new Map<string,string|null>(activeTasks.map(x=>[x.id,moves.data.find(m=>m.id===x.id)?.to??x.plannedDate]));
  for(const row of activeTasks){if(row.completed)continue;for(const dep of row.dependsOn){const prior=activeTasks.find(x=>x.id===dep);if(prior?.completed)continue;const a=dates.get(dep),b=dates.get(row.id);if(b&&(!a||Date.parse(b)-Date.parse(a)<Math.max(1,prior?.waitDays??0)*86400000)){await c.query("ROLLBACK");return res.status(409).json({error:"所选日期与前置任务冲突"});}}}
  for(const m of moves.data)await c.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND project_id=$3 AND deleted_at IS NULL",[m.id,m.to,id.data]);
+ const preferences=await c.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const capacity=capacitySchema.parse(preferences.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
+ const rows=(await c.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
+ const {days}=await planningLoads(c,capacity,rows,[...new Set(moves.data.map(m=>m.to))].sort(),today,zone.data,new Set<string>());
+ if(days.some(d=>d.load>d.budget)){await c.query("ROLLBACK");return res.status(409).json({error:"项目安排容量不足，请调整任务日期或时间设置"});}
  await c.query("COMMIT");res.json({ok:true});
  }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}
 });
