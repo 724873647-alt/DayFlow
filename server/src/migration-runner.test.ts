@@ -559,6 +559,25 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(nextMonth.find((item:{id:string})=>item.id===monthly)).toMatchObject({periodStart:dates.next_month,completedCount:0,canRecord:false});
     });
 
+    it("enforces capacity on preview and rolls back stale automatic moves without restricting manual scheduling", async () => {
+      await runMigrations(pool,migrations);
+      expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30})).status).toBe(200);
+      const fixed=task({plannedDate:date,estimatedMinutes:40}), candidate=task({plannedDate:null,estimatedMinutes:30,dueDate:date});
+      for(const t of [fixed,candidate])expect((await request("/tasks","POST",t)).status).toBe(201);
+      const range={start:date,end:date,timeZone:"UTC"};
+      const before=await request("/planning/capacity","POST",range);
+      expect(before.status).toBe(200);
+      expect(before.data.days[0]).toMatchObject({date,available:100,budget:70,load:40});
+      const extra=task({plannedDate:date,estimatedMinutes:1});
+      expect((await request("/tasks","POST",extra)).status).toBe(201);
+      expect((await request("/planning/apply","POST",{timeZone:"UTC",moves:[{id:candidate.id,from:null,to:date}]})).status).toBe(409);
+      expect((await pool.query("SELECT planned_date FROM tasks WHERE id=$1",[candidate.id])).rows[0].planned_date).toBeNull();
+      expect((await request("/tasks/"+extra.id,"DELETE")).status).toBe(204);
+      expect((await request("/planning/apply","POST",{timeZone:"UTC",moves:[{id:candidate.id,from:null,to:date}]})).status).toBe(200);
+      expect((await request("/planning/capacity","POST",range)).data.days[0].load).toBe(70);
+      expect((await request("/planning/capacity","POST",{...range,timeZone:"Invalid/Zone"})).status).toBe(400);
+    });
+
     it("serializes concurrent completion, preserves independent edits and distinguishes omitted fields from null", async () => {
       await runMigrations(pool, migrations);
       const t = task({ plannedDate: date });
