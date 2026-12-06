@@ -5,7 +5,7 @@ import { ProjectsView } from "./ProjectsView";
 import { CategoryOptions, ClassificationFields, TaxonomyManager, createTag, emptyTaxonomy, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { LogoutButton } from "./AuthGate";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Check, CheckCircle2, Circle, Clock3, Command, Compass, Mic, Square, Plus, Search, Send, Sparkles, Trash2, TrendingUp, X } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Check, CheckCircle2, Circle, Clock3, Command, Compass, Mic, Square, Plus, Search, Send, Sparkles, TrendingUp, X } from "lucide-react";
 
 export type Task = TaskClassification & { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null; actualMinutes?:number|null; completedAt?:string|null; plannedDate?:string|null; inProgress?:boolean; projectId?:string|null; deletedWithProject?:boolean };
 type Tab = "projects"|"plan"|"news"|"tasks"|"summary"|"settings";
