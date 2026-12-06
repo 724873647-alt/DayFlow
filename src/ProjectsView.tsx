@@ -19,7 +19,8 @@ type ProjectDetail = {
 };
 type ProjectDraft = TaskClassification & { title: string; goal: string; targetDate: string; status: Status };
 
-export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, renderPlan }: {
+export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, online, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, renderPlan }: {
+  createRequest?: number; onCreateRequestHandled?: () => void;
   api: string; online: boolean; tasks: Task[]; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
   onReload: () => Promise<void>; onEditTask: (task: Task) => void;
   renderPlan: (id: string, target: string | null) => ReactNode;
@@ -38,6 +39,9 @@ export function ProjectsView({ api, online, tasks, taxonomy, tagPending, onCreat
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => {
+    if (createRequest && online) { setEditor("new"); onCreateRequestHandled?.(); }
+  }, [createRequest, online, onCreateRequestHandled]);
 
   async function request(path: string, method = "GET", body?: object, signal?: AbortSignal) {
     const response = await fetch(api + path, {
