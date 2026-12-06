@@ -387,9 +387,9 @@ router.post("/planning/balance",async(req,res,next)=>{
  for(const d of days){reserveByDate[d.date]=Math.round(reserveByDate[d.date]??0);d.load+=reserveByDate[d.date];}
  const moves:{id:string;title:string;from:string|null;to:string;minutes:number;dueDate:string|null}[]=[],unplaced:{id:string;title:string;reason:string}[]=[];
  for(const t of candidates){
- const eligible=days.filter(d=>d.available>0&&(!t.dueDate||d.date<=t.dueDate||t.dueDate<today));
- if(!eligible.length){unplaced.push({id:t.id,title:t.title,reason:"没有合适的可用日期"});const old=days.find(d=>d.date===t.plannedDate);if(old)old.load+=duration(t);continue;}
  const n=duration(t);
+ const eligible=days.filter(d=>d.available>0&&d.load+n<=d.budget&&(!t.dueDate||d.date<=t.dueDate||t.dueDate<today));
+ if(!eligible.length){unplaced.push({id:t.id,title:t.title,reason:"截止日期内没有足够的安排容量"});const old=days.find(d=>d.date===t.plannedDate);if(old)old.load+=duration(t);continue;}
  const score=(d:typeof days[number])=>{const ratio=(d.load+n)/Math.max(1,d.budget);return ratio+Math.max(0,(d.load+n-d.available)/d.available)*4+(d.date===t.plannedDate?0:0.08);};
  eligible.sort((a,b)=>score(a)-score(b)||a.date.localeCompare(b.date));const d=eligible[0];d.load+=n;
  if(t.plannedDate!==d.date)moves.push({id:t.id,title:t.title,from:t.plannedDate,to:d.date,minutes:n,dueDate:t.dueDate});
