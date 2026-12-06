@@ -630,10 +630,18 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
  const target=scheduleDate.safeParse(q.rows[0].target_date);
  if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
  const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[id.data]);
- const now=new Date();const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
+ const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});const today=planningToday(zone.data);
  const schema=z.array(z.object({id:z.string().uuid(),title:z.string(),dependsOn:z.array(z.string().uuid()),waitDays:z.number().int().min(0).max(365),dueDate:scheduleDate.nullable(),plannedDate:scheduleDate.nullable(),completed:z.boolean(),inProgress:z.boolean()}));
  const rows=schema.safeParse(t.rows);if(!rows.success)return res.status(409).json({error:"项目任务日期或依赖数据无效"});
- try{const suggestions=backwardPlan(rows.data,target.data,today).map(s=>({...s,...rows.data.find(t=>t.id===s.id)!}));res.json({targetDate:target.data,suggestions:suggestions.filter(t=>!t.completed&&!t.inProgress),previewOnly:true});}catch{return res.status(409).json({error:"项目依赖无效，请检查循环或缺失任务"});}
+ let suggestions;
+ try{suggestions=backwardPlan(rows.data,target.data,today).map(s=>({...s,...rows.data.find(t=>t.id===s.id)!})).filter(t=>!t.completed&&!t.inProgress);}catch{return res.status(409).json({error:"项目依赖无效，请检查循环或缺失任务"});}
+ const preferences=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const capacity=capacitySchema.parse(preferences.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
+ const allTasks=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
+ const proposed=allTasks.map(t=>({...t,plannedDate:suggestions.find(s=>s.id===t.id)?.suggestedDate??t.plannedDate}));
+ const dates=[...new Set(suggestions.map(s=>s.suggestedDate))].sort();
+ const overloaded=dates.length?(await planningLoads(pool,capacity,proposed,dates,today,zone.data,new Set<string>())).days.filter(d=>d.load>d.budget).map(d=>d.date):[];
+ res.json({targetDate:target.data,suggestions,overloaded,previewOnly:true});
  }catch(e){next(e);}
 });
 
