@@ -190,7 +190,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
               onClick={() => void run(() => mutate("/tasks/" + task.id + "/restore", "POST", {}, true))}>恢复子任务</button>}
           </div>)}
         </details>}
-        {editable && renderPlan(project.id, project.targetDate)}
+        {editable && project.status === "active" && renderPlan(project.id, project.targetDate)}
         {project.sources.length > 0 && <details><summary>调查资料</summary>
           {project.sources.map((source, index) => <p key={index}><a href={source.url} target="_blank" rel="noopener noreferrer">{source.title}</a> · {source.retrievedAt}</p>)}
         </details>}
