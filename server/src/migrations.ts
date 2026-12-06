@@ -240,4 +240,36 @@ CREATE FUNCTION goal_period_start(value date, cycle text) RETURNS date
 ALTER TABLE tasks ADD COLUMN actual_minutes integer CHECK (actual_minutes BETWEEN 0 AND 10080);
 CREATE INDEX tasks_completed_at_idx ON tasks(completed_at) WHERE deleted_at IS NULL AND completed AND completed_at IS NOT NULL;
 ` },
+  { version: 10, name: "task_completion_history", sql: `
+CREATE TABLE task_completion_history (
+ id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ task_id uuid NOT NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+ completed_at timestamptz NOT NULL,
+ revoked_at timestamptz,
+ actual_minutes integer CHECK (actual_minutes BETWEEN 0 AND 10080),
+ CHECK (revoked_at IS NULL OR revoked_at >= completed_at)
+);
+CREATE UNIQUE INDEX task_completion_history_active_idx ON task_completion_history(task_id) WHERE revoked_at IS NULL;
+CREATE INDEX task_completion_history_date_idx ON task_completion_history(completed_at);
+INSERT INTO task_completion_history(task_id,completed_at,actual_minutes)
+ SELECT id,completed_at,actual_minutes FROM tasks WHERE completed AND completed_at IS NOT NULL;
+CREATE FUNCTION record_task_completion_history() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP = 'UPDATE' THEN
+  IF OLD.completed AND (NOT NEW.completed OR NEW.completed_at IS DISTINCT FROM OLD.completed_at) THEN
+   UPDATE task_completion_history SET revoked_at=GREATEST(clock_timestamp(),completed_at)
+    WHERE task_id=NEW.id AND revoked_at IS NULL;
+  END IF;
+ END IF;
+ IF NEW.completed AND NEW.completed_at IS NOT NULL THEN
+  INSERT INTO task_completion_history(task_id,completed_at,actual_minutes)
+   VALUES(NEW.id,NEW.completed_at,NEW.actual_minutes)
+   ON CONFLICT (task_id) WHERE revoked_at IS NULL DO UPDATE SET actual_minutes=EXCLUDED.actual_minutes;
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER task_completion_history_trigger AFTER INSERT OR UPDATE OF completed,completed_at,actual_minutes ON tasks
+ FOR EACH ROW EXECUTE FUNCTION record_task_completion_history();
+` },
 ];
