@@ -332,14 +332,22 @@ async function planningLoads(db:Pick<PoolClient,"query">,p:z.infer<typeof capaci
  const duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
  const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.reduce((n,t)=>n+(t.completed?(t.completionDate===date?(t.actualMinutes??duration(t)):0):t.plannedDate===date&&!ids.has(t.id)?duration(t):0),0)};});
  // Count recorded goal effort, including paused and archived goals, without inventing legacy dates.
- const goalEffort=(await db.query(`SELECT (e.recorded_at AT TIME ZONE $1)::date::text AS date,
-  SUM(e.delta * COALESCE(v.estimated_minutes,$4::integer))::integer AS minutes
-  FROM flexible_goal_events e JOIN flexible_goals g ON g.id=e.goal_id
-  JOIN LATERAL (SELECT estimated_minutes FROM flexible_goal_versions
-   WHERE goal_id=g.id AND effective_date<=(e.recorded_at AT TIME ZONE g.time_zone)::date
-   ORDER BY effective_date DESC LIMIT 1) v ON true
-  WHERE (e.recorded_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
-  GROUP BY 1`,[timeZone,dates[0],end,p.unknown])).rows as {date:string;minutes:number}[];
+ const goalEffort=(await db.query(`WITH ordered AS (
+ SELECT e.*,SUM(delta) OVER(PARTITION BY goal_id,period_start ORDER BY recorded_at,request_id ROWS UNBOUNDED PRECEDING) AS level
+ FROM flexible_goal_events e
+ ), surviving AS (
+ SELECT o.* FROM ordered o WHERE o.delta=1 AND NOT EXISTS (
+ SELECT 1 FROM ordered later WHERE later.goal_id=o.goal_id AND later.period_start=o.period_start
+ AND (later.recorded_at,later.request_id)>(o.recorded_at,o.request_id) AND later.level<o.level)
+ )
+ SELECT (e.recorded_at AT TIME ZONE $1)::date::text AS date,
+ SUM(COALESCE(v.estimated_minutes,$4::integer))::integer AS minutes
+ FROM surviving e JOIN flexible_goals g ON g.id=e.goal_id
+ JOIN LATERAL (SELECT estimated_minutes FROM flexible_goal_versions
+ WHERE goal_id=g.id AND effective_date<=(e.recorded_at AT TIME ZONE g.time_zone)::date
+ ORDER BY effective_date DESC LIMIT 1) v ON true
+ WHERE (e.recorded_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
+ GROUP BY 1`,[timeZone,dates[0],end,p.unknown])).rows as {date:string;minutes:number}[];
  for(const d of days)d.load+=Math.max(0,goalEffort.find(e=>e.date===d.date)?.minutes??0);
  // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
  const flexible=(await db.query(`WITH versions AS (
