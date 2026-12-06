@@ -350,6 +350,16 @@ router.post("/planning/balance",async(req,res,next)=>{
  }
  const ids=new Set(candidates.map(t=>t.id)),duration=(t:BalanceTask)=>t.estimatedMinutes??p.unknown;
  const days=dates.map(date=>{const available=p.minutes[(new Date(date+"T12:00:00Z").getUTCDay()+6)%7];return {date,available,budget:Math.floor(available*(100-p.buffer)/100),load:rows.reduce((n,t)=>n+(t.completed?(t.completionDate===date?(t.actualMinutes??duration(t)):0):t.plannedDate===date&&!ids.has(t.id)?duration(t):0),0)};});
+ // Count recorded goal effort, including paused and archived goals, without inventing legacy dates.
+ const goalEffort=(await pool.query(`SELECT (e.recorded_at AT TIME ZONE $1)::date::text AS date,
+  SUM(e.delta * COALESCE(v.estimated_minutes,$4::integer))::integer AS minutes
+  FROM flexible_goal_events e JOIN flexible_goals g ON g.id=e.goal_id
+  JOIN LATERAL (SELECT estimated_minutes FROM flexible_goal_versions
+   WHERE goal_id=g.id AND effective_date<=(e.recorded_at AT TIME ZONE g.time_zone)::date
+   ORDER BY effective_date DESC LIMIT 1) v ON true
+  WHERE (e.recorded_at AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date
+  GROUP BY 1`,[timeZone,dates[0],end,p.unknown])).rows as {date:string;minutes:number}[];
+ for(const d of days)d.load+=Math.max(0,goalEffort.find(e=>e.date===d.date)?.minutes??0);
  // Reserve flexible effort proportionally across eligible days, without creating dated tasks.
  const flexible=(await pool.query(`WITH versions AS (
   SELECT *,lead(effective_date) OVER(PARTITION BY goal_id ORDER BY effective_date) AS next_effective
