@@ -11,12 +11,13 @@ router.use(taxonomyRouter);
 const minutesSchema=z.number().int().min(1).max(10080).nullable().optional();
 const taskFields = z.object({ title:z.string().trim().min(1).max(240), dueDate:z.string().nullable().optional(), priority:z.enum(["low","medium","high"]), completed:z.boolean(), category:z.string().max(80), estimatedMinutes:minutesSchema, ...taskTaxonomyFields });
 const taskSchema = taskFields.extend({ id:z.string().uuid(), priority:taskFields.shape.priority.default("medium"), completed:taskFields.shape.completed.default(false), category:taskFields.shape.category.default("收件箱"), createdAt:z.string().optional() });
-const taskPatch = taskFields.partial();
+const actualMinutesSchema=z.number().int().min(0).max(10080).nullable().optional();
+const taskPatch = taskFields.partial().extend({actualMinutes:actualMinutesSchema});
 router.get("/health", async (_req,res)=>{ try { await pool.query("SELECT 1"); res.json({status:"ok",database:"connected"}); } catch { res.status(503).json({status:"error",database:"unavailable"}); } });
 const categoryName = "(SELECT name FROM categories WHERE id=tasks.category_id) AS category";
 const taskColumns = `id,title,due_date AS "dueDate",priority,completed,${categoryName},category_id AS "categoryId",
  ARRAY(SELECT tag_id FROM task_tags WHERE task_id=tasks.id ORDER BY tag_id) AS "tagIds",
- estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",
+ estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",created_at AS "createdAt",planned_date AS "plannedDate",
  in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt",deleted_with_project AS "deletedWithProject",project_id AS "projectId"`;
 
 async function createTask(client: PoolClient, task: z.infer<typeof taskSchema>, plannedDate: string | null,
@@ -67,9 +68,9 @@ router.patch("/tasks/:id", async (req,res,next)=>{
    in_progress=CASE WHEN $6 THEN false ELSE in_progress END,
    category=CASE WHEN $10::uuid IS NULL THEN COALESCE($7,category) ELSE category END,
    category_id=COALESCE($10,category_id),
-   estimated_minutes=CASE WHEN $8 THEN $9 ELSE estimated_minutes END,updated_at=now()
+   estimated_minutes=CASE WHEN $8 THEN $9 ELSE estimated_minutes END,actual_minutes=CASE WHEN $11 THEN $12 ELSE actual_minutes END,updated_at=now()
    WHERE id=$1 AND deleted_at IS NULL`,
-   [id,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.priority??null,t.completed??null,t.category??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.categoryId??null]);
+   [id,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.priority??null,t.completed??null,t.category??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.categoryId??null,t.actualMinutes!==undefined,t.actualMinutes??null]);
    if(q.rowCount && t.tagIds) await replaceTaskTags(client,id,t.tagIds);
    return q.rowCount;
   });
@@ -298,7 +299,7 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
 const capacitySchema=z.object({minutes:z.array(z.number().int().min(0).max(1440)).length(7),buffer:z.number().int().min(0).max(90),unknown:z.number().int().min(1).max(480)});
 router.get("/capacity-preferences",async(_req,res,next)=>{try{const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");res.json({preferences:capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30})});}catch(e){next(e);}});
 router.put("/capacity-preferences",async(req,res,next)=>{const p=capacitySchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:"容量设置无效"});try{await pool.query("INSERT INTO capacity_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences",[JSON.stringify(p.data)]);res.json({preferences:p.data});}catch(e){next(e);}});
-const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema,...taskTaxonomyFields});
+const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema,actualMinutes:actualMinutesSchema,...taskTaxonomyFields});
 router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id),p=lightweightPatch.safeParse(req.body);
  if(!id.success||!p.success)return res.status(400).json({error:"任务数据无效"});
@@ -310,9 +311,9 @@ router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
    completed_at=${completionTime("$5::text='done'")},
    in_progress=COALESCE($5::text='active',in_progress),
    estimated_minutes=CASE WHEN $6 THEN $7 ELSE estimated_minutes END,title=COALESCE($8,title),
-   due_date=CASE WHEN $9 THEN $10 ELSE due_date END,category_id=COALESCE($11,category_id),updated_at=now()
+   due_date=CASE WHEN $9 THEN $10 ELSE due_date END,category_id=COALESCE($11,category_id),actual_minutes=CASE WHEN $12 THEN $13 ELSE actual_minutes END,updated_at=now()
    WHERE id=$1 AND deleted_at IS NULL`,
-   [id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.categoryId??null]);
+   [id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.categoryId??null,t.actualMinutes!==undefined,t.actualMinutes??null]);
    if(!q.rowCount) return null;
    if(t.tagIds) await replaceTaskTags(client,id.data,t.tagIds);
    return (await client.query(`SELECT ${taskColumns} FROM tasks WHERE id=$1`,[id.data])).rows[0];
