@@ -392,7 +392,8 @@ router.post("/planning/balance",async(req,res,next)=>{
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
- candidates.sort((a,b)=>(a.dueDate??"9999").localeCompare(b.dueDate??"9999")||priority[a.priority]-priority[b.priority]||a.id.localeCompare(b.id));
+ const overdue=(t:BalanceTask)=>t.dueDate!==null&&t.dueDate<today?0:1;
+ candidates.sort((a,b)=>overdue(a)-overdue(b)||priority[a.priority]-priority[b.priority]||(a.dueDate??"9999").localeCompare(b.dueDate??"9999")||a.id.localeCompare(b.id));
  let source="rules",reason="基础规则均衡";
  if(useAI&&candidates.length){
  const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
@@ -402,12 +403,13 @@ router.post("/planning/balance",async(req,res,next)=>{
  if(!response.ok)throw Error();const data=await response.json() as {choices?:{message?:{content?:string}}[]};const order=z.array(z.number().int().min(1).max(subset.length)).length(subset.length).parse(JSON.parse(data.choices?.[0]?.message?.content??""));if(new Set(order).size!==subset.length)throw Error();candidates.splice(0,subset.length,...order.map(i=>subset[i-1]));source="ai";reason="AI 辅助排序，程序计算日期及负荷";
  }catch{reason="AI 暂不可用，已使用免费规则";}}else reason="AI 未配置，已使用免费规则";
  }
- const {days,reservations,reserveByDate,duration}=await planningLoads(pool,p,rows,dates,today,timeZone,new Set(candidates.map(t=>t.id)));
+ const {days,reservations,reserveByDate,duration}=await planningLoads(pool,p,rows,dates,today,timeZone,new Set<string>());
  const moves:{id:string;title:string;from:string|null;to:string;minutes:number;dueDate:string|null}[]=[],unplaced:{id:string;title:string;reason:string}[]=[];
  for(const t of candidates){
- const n=duration(t);
+ const n=duration(t),old=days.find(d=>d.date===t.plannedDate);
+ if(old)old.load-=n;
  const eligible=days.filter(d=>d.available>0&&d.load+n<=d.budget&&(!t.dueDate||d.date<=t.dueDate||t.dueDate<today));
- if(!eligible.length){unplaced.push({id:t.id,title:t.title,reason:"截止日期内没有足够的安排容量"});const old=days.find(d=>d.date===t.plannedDate);if(old)old.load+=duration(t);continue;}
+ if(!eligible.length){unplaced.push({id:t.id,title:t.title,reason:"截止日期内没有足够的安排容量"});if(old)old.load+=n;continue;}
  const score=(d:typeof days[number])=>{const ratio=(d.load+n)/Math.max(1,d.budget);return ratio+Math.max(0,(d.load+n-d.available)/d.available)*4+(d.date===t.plannedDate?0:0.08);};
  eligible.sort((a,b)=>score(a)-score(b)||a.date.localeCompare(b.date));const d=eligible[0];d.load+=n;
  if(t.plannedDate!==d.date)moves.push({id:t.id,title:t.title,from:t.plannedDate,to:d.date,minutes:n,dueDate:t.dueDate});
