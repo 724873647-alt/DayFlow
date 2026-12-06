@@ -5,13 +5,70 @@ import { z } from "zod";
 import { pool } from "./db.js";
 export const router = Router();
 const minutesSchema=z.number().int().min(1).max(10080).nullable().optional();
-const taskSchema = z.object({ id:z.string().uuid(), title:z.string().trim().min(1).max(240), dueDate:z.string().nullable().optional(), priority:z.enum(["low","medium","high"]).default("medium"), completed:z.boolean().default(false), category:z.string().max(80).default("收件箱"), estimatedMinutes:minutesSchema, createdAt:z.string().optional() });
+const taskFields = z.object({ title:z.string().trim().min(1).max(240), dueDate:z.string().nullable().optional(), priority:z.enum(["low","medium","high"]), completed:z.boolean(), category:z.string().max(80), estimatedMinutes:minutesSchema });
+const taskSchema = taskFields.extend({ id:z.string().uuid(), priority:taskFields.shape.priority.default("medium"), completed:taskFields.shape.completed.default(false), category:taskFields.shape.category.default("收件箱"), createdAt:z.string().optional() });
+const taskPatch = taskFields.partial();
 router.get("/health", async (_req,res)=>{ try { await pool.query("SELECT 1"); res.json({status:"ok",database:"connected"}); } catch { res.status(503).json({status:"error",database:"unavailable"}); } });
-router.get("/tasks", async (_req,res,next)=>{ try { const q=await pool.query("SELECT id,title,due_date AS \"dueDate\",priority,completed,category,estimated_minutes AS \"estimatedMinutes\",created_at AS \"createdAt\",planned_date AS \"plannedDate\",in_progress AS \"inProgress\" FROM tasks ORDER BY created_at DESC"); res.json({tasks:q.rows}); } catch(e){next(e)} });
-router.post("/tasks", async (req,res,next)=>{ try { const t=taskSchema.extend({plannedDate:draftSchema.shape.dueDate.optional(),dueDate:draftSchema.shape.dueDate.optional()}).parse(req.body); await pool.query("INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,estimated_minutes,planned_date) VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),$8,$9)",[t.id,t.title,t.dueDate??null,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null,t.plannedDate??null]); res.status(201).json({task:t}); } catch(e){next(e)} });
-router.patch("/tasks/:id", async (req,res,next)=>{ try { const patch=taskSchema.partial().omit({id:true}).parse(req.body); const current=await pool.query("SELECT * FROM tasks WHERE id=$1",[req.params.id]); if(!current.rowCount)return res.status(404).json({error:"Task not found"}); const merged={...current.rows[0],...patch}; await pool.query("UPDATE tasks SET title=$2,due_date=$3,priority=$4,completed=$5,category=$6,estimated_minutes=$7,updated_at=now() WHERE id=$1",[req.params.id,merged.title,merged.dueDate??merged.due_date,merged.priority,merged.completed,merged.category,patch.estimatedMinutes===undefined?merged.estimated_minutes:patch.estimatedMinutes]); res.json({ok:true}); } catch(e){next(e)} });
-router.delete("/tasks/:id", async (req,res,next)=>{ try { const q=await pool.query("DELETE FROM tasks WHERE id=$1",[req.params.id]); if(!q.rowCount)return res.status(404).json({error:"Task not found"}); res.status(204).end(); } catch(e){next(e)} });
-router.put("/tasks/sync", async (req,res,next)=>{ try { const list=z.array(taskSchema).max(500).parse(req.body.tasks); const client=await pool.connect(); try { await client.query("BEGIN"); for(const t of list) await client.query("INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,updated_at,estimated_minutes) VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),now(),$8) ON CONFLICT(id) DO UPDATE SET title=EXCLUDED.title,due_date=EXCLUDED.due_date,priority=EXCLUDED.priority,completed=EXCLUDED.completed,category=EXCLUDED.category,estimated_minutes=EXCLUDED.estimated_minutes,updated_at=now()",[t.id,t.title,t.dueDate??null,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null]); await client.query("DELETE FROM tasks WHERE NOT (id = ANY($1::uuid[]))",[list.map(t=>t.id)]); await client.query("COMMIT"); res.json({ok:true,count:list.length}); } catch(e){await client.query("ROLLBACK");throw e} finally {client.release()} } catch(e){next(e)} });
+const taskColumns = 'id,title,due_date AS "dueDate",priority,completed,category,estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",in_progress AS "inProgress",completed_at AS "completedAt",deleted_at AS "deletedAt"';
+const insertTask = `INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,estimated_minutes,planned_date,completed_at)
+ VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),$8,$9,CASE WHEN $5 THEN clock_timestamp() END)
+ RETURNING ${taskColumns}`;
+// Evaluate the transition against the row obtained by UPDATE, including after a concurrent writer.
+const completionTime = (completed: string) => `CASE WHEN (${completed}) IS NULL THEN completed_at
+ WHEN NOT (${completed}) THEN NULL WHEN completed THEN completed_at ELSE clock_timestamp() END`;
+
+router.get("/tasks", async (_req,res,next)=>{
+ try {
+  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL ORDER BY created_at DESC`);
+  res.json({tasks:q.rows});
+ } catch(e){next(e);}
+});
+router.get("/tasks/deleted", async (_req,res,next)=>{
+ try {
+  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id`);
+  res.json({tasks:q.rows});
+ } catch(e){next(e);}
+});
+router.post("/tasks", async (req,res,next)=>{
+ try {
+  const t=taskSchema.extend({plannedDate:draftSchema.shape.dueDate.optional(),dueDate:draftSchema.shape.dueDate.optional()}).parse(req.body);
+  const q=await pool.query(insertTask,[t.id,t.title,t.dueDate??null,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null,t.plannedDate??null]);
+  res.status(201).json({task:q.rows[0]});
+ } catch(e){next(e);}
+});
+router.patch("/tasks/:id", async (req,res,next)=>{
+ try {
+  const id=z.string().uuid().parse(req.params.id);
+  const t=taskPatch.parse(req.body);
+  const q=await pool.query(`UPDATE tasks SET title=COALESCE($2,title),
+   due_date=CASE WHEN $3 THEN $4 ELSE due_date END,priority=COALESCE($5,priority),
+   completed=COALESCE($6::boolean,completed),completed_at=${completionTime('$6::boolean')},
+   in_progress=CASE WHEN $6 THEN false ELSE in_progress END,category=COALESCE($7,category),
+   estimated_minutes=CASE WHEN $8 THEN $9 ELSE estimated_minutes END,updated_at=now()
+   WHERE id=$1 AND deleted_at IS NULL`,
+   [id,t.title??null,t.dueDate!==undefined,t.dueDate??null,t.priority??null,t.completed??null,t.category??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null]);
+  if(!q.rowCount)return res.status(404).json({error:"Task not found"});
+  res.json({ok:true});
+ } catch(e){next(e);}
+});
+router.delete("/tasks/:id", async (req,res,next)=>{
+ try {
+  const id=z.string().uuid().parse(req.params.id);
+  const q=await pool.query("UPDATE tasks SET deleted_at=clock_timestamp(),updated_at=now() WHERE id=$1 AND deleted_at IS NULL",[id]);
+  if(!q.rowCount)return res.status(404).json({error:"Task not found"});
+  res.status(204).end();
+ } catch(e){next(e);}
+});
+router.post("/tasks/:id/restore", async (req,res,next)=>{
+ try {
+  const id=z.string().uuid().parse(req.params.id);
+  const q=await pool.query(`UPDATE tasks SET deleted_at=NULL,updated_at=now()
+   WHERE id=$1 AND deleted_at IS NOT NULL RETURNING ${taskColumns}`,[id]);
+  if(!q.rowCount)return res.status(404).json({error:"Deleted task not found"});
+  res.json({task:q.rows[0]});
+ } catch(e){next(e);}
+});
+router.put("/tasks/sync", (_req,res)=>res.status(410).json({error:"Task sync has been retired. Use the individual task and batch create endpoints."}));
 router.post("/ai/chat", async (req,res)=>{ const message=z.string().trim().min(1).max(4000).safeParse(req.body?.message); if(!message.success)return res.status(400).json({error:"A message is required"}); const key=process.env.AI_API_KEY; const model=process.env.AI_MODEL; const base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,""); if(!key||!model)return res.status(503).json({error:"AI provider is not configured",reply:"AI 服务尚未配置。请在服务端设置 AI_API_KEY 和 AI_MODEL 后再使用；不会用模拟内容冒充真实 AI 回复。"}); try { const response=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:"你是 DayFlow 个人工作台助手。请用简体中文回答，清晰、务实、友好。用户要求创建任务时先整理建议并等待确认，不要声称已写入任务。"}, {role:"user",content:message.data}]})}); if(!response.ok){const body=await response.text(); console.error("AI provider error",response.status,body.slice(0,500)); return res.status(502).json({error:"AI provider request failed",reply:"AI 服务暂时无法完成请求，请检查模型配置或稍后重试。"});} const data=await response.json() as {choices?:{message?:{content?:string}}[]}; res.json({reply:data.choices?.[0]?.message?.content??"模型未返回文本内容。"}); } catch(err){console.error("AI request failed",err);res.status(502).json({error:"AI provider unavailable",reply:"暂时无法连接 AI 服务，请稍后重试。"});} });
 
 const draftSchema=z.object({title:z.string().trim().min(1).max(240),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().refine(v=>v===null||(!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v)),priority:z.enum(["low","medium","high"]),category:z.string().trim().min(1).max(80),estimatedMinutes:minutesSchema});
@@ -52,12 +109,13 @@ router.post("/tasks/batch",async(req,res,next)=>{
  try{
  const list=z.array(taskSchema.extend({dueDate:draftSchema.shape.dueDate,category:draftSchema.shape.category})).min(1).max(10).parse(req.body?.tasks);
  const client=await pool.connect();
+ const tasks=[];
  try{
  await client.query("BEGIN");
- for(const t of list)await client.query("INSERT INTO tasks(id,title,due_date,priority,completed,category,created_at,estimated_minutes) VALUES($1,$2,$3,$4,$5,$6,COALESCE($7::timestamptz,now()),$8)",[t.id,t.title,t.dueDate,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null]);
+ for(const t of list) tasks.push((await client.query(insertTask,[t.id,t.title,t.dueDate,t.priority,t.completed,t.category,t.createdAt??null,t.estimatedMinutes??null,null])).rows[0]);
  await client.query("COMMIT");
  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
- res.status(201).json({tasks:list});
+ res.status(201).json({tasks});
  }catch(e){next(e);}
 });
 
@@ -88,7 +146,7 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
  const prefs=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(prefs.rows[0]?.preferences??defaultPreferences);
- const q=await pool.query('SELECT id,title,category,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE completed=false ORDER BY created_at,id');
+ const q=await pool.query('SELECT id,title,category,due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE deleted_at IS NULL AND completed=false ORDER BY created_at,id');
  type Candidate={id:string;title:string;category:string;dueDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null};
  const rank={high:0,medium:1,low:2};
  const tasks=(q.rows as Candidate[]).sort((a,b)=>Number(!(a.dueDate&&a.dueDate<=date))-Number(!(b.dueDate&&b.dueDate<=date))||rank[a.priority]-rank[b.priority]||(a.dueDate??"9999").localeCompare(b.dueDate??"9999"));
@@ -96,9 +154,8 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  const fmt=(n:number)=>String(Math.floor(n/60)).padStart(2,"0")+":"+String(n%60).padStart(2,"0");
  const weekday=new Date(date+"T00:00:00Z").getUTCDay()||7;
  const cutoff=now.getHours()*60+now.getMinutes();
- const previous=adjust?await pool.query("SELECT schedule FROM daily_schedules WHERE date=$1",[date]):null;
- if(adjust&&(date!==today||!previous?.rows[0]))return res.status(400).json({error:"仅可调整今天已保存的计划"});
- const old=adjust?scheduleSchema.parse(previous!.rows[0].schedule):null;
+ const old=adjust?await readDailySchedule(date):null;
+ if(adjust&&(date!==today||!old))return res.status(400).json({error:"仅可调整今天已保存的计划"});
  if(old&&(old.dayStart!==p.start||old.dayEnd!==p.end||old.lunchStart!==p.lunchStart||old.lunchEnd!==p.lunchEnd||!p.workdays.includes(weekday)))return res.status(400).json({error:"时间偏好已变化，无法安全调整原计划"});
  const locked=old?old.blocks.filter(b=>m(b.start)<=cutoff||b.status==="done"||b.status==="skipped"||b.status==="active"):[];
  const lockedUsed=locked.reduce((n,b)=>n+m(b.end)-m(b.start),0);
@@ -161,9 +218,23 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
 const scheduleDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
 const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional(),status:z.enum(["pending","active","done","skipped"]).optional(),actualMinutes:z.number().int().min(0).max(10080).optional()});
 const scheduleSchema=z.object({date:scheduleDate,source:z.enum(["ai","rules"]),reason:z.string().max(500),workday:z.boolean(),available:z.number().int().min(0).max(1440),budget:z.number().int().min(0).max(1440),used:z.number().int().min(0).max(1440),configured:z.boolean(),dayStart:clock,dayEnd:clock,lunchStart:clock,lunchEnd:clock,blocks:z.array(scheduleBlock).max(1440),unscheduled:z.array(z.object({id:z.string().uuid(),title:z.string().max(240),minutes:z.number().int().positive(),reason:z.string().max(240)})).max(5000)});
+async function readDailySchedule(date: string){
+ const q=await pool.query(`SELECT s.schedule, ARRAY(SELECT t.id::text FROM tasks t
+  WHERE t.deleted_at IS NULL AND (s.schedule->'blocks' @> jsonb_build_array(jsonb_build_object('taskId',t.id))
+  OR s.schedule->'unscheduled' @> jsonb_build_array(jsonb_build_object('id',t.id)))) AS active_ids
+  FROM daily_schedules s WHERE s.date=$1`,[date]);
+ if(!q.rowCount)return null;
+ const {schedule,active_ids}=q.rows[0];
+ const plan=scheduleSchema.parse(schedule);
+ const active=new Set<string>(active_ids);
+ const blocks=plan.blocks.filter(b=>b.kind==="rest"||active.has(b.taskId??""));
+ const minutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3));
+ const used=blocks.reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0);
+ return {...plan,blocks,used,unscheduled:plan.unscheduled.filter(t=>active.has(t.id))};
+}
 router.get("/daily-schedules/:date",async(req,res,next)=>{
  const d=scheduleDate.safeParse(req.params.date);if(!d.success)return res.status(400).json({error:"日期无效"});
- try{const q=await pool.query("SELECT schedule FROM daily_schedules WHERE date=$1",[d.data]);res.json({plan:q.rows[0]?.schedule??null});}catch(e){next(e);}
+ try{res.json({plan:await readDailySchedule(d.data)});}catch(e){next(e);}
 });
 router.put("/daily-schedules/:date",async(req,res,next)=>{
  const parsed=scheduleSchema.safeParse(req.body);if(!parsed.success||parsed.data.date!==req.params.date)return res.status(400).json({error:"计划数据无效"});
@@ -183,11 +254,19 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
  used+=m(b.end)-m(b.start);last=b.end;
  }
  if(used>budget)return res.status(400).json({error:"超过时间预算"});
- const ids=[...new Set(blocks.filter(b=>b.kind==="task").map(b=>b.taskId!))];
- const tasks=await pool.query("SELECT id FROM tasks WHERE id=ANY($1::uuid[])",[ids]);
- if(tasks.rows.length!==ids.length)return res.status(400).json({error:"存在已删除的任务，请重新生成计划"});
+ const ids=[...new Set([...blocks.filter(b=>b.kind==="task").map(b=>b.taskId!),...s.unscheduled.map(t=>t.id)])];
  const plan={...s,blocks,used,budget,available:Math.min(s.available,available),workday,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd};
- await pool.query("INSERT INTO daily_schedules(date,schedule) VALUES($1,$2::jsonb) ON CONFLICT(date) DO UPDATE SET schedule=EXCLUDED.schedule,updated_at=now()",[s.date,JSON.stringify(plan)]);
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  const tasks=await client.query("SELECT id FROM tasks WHERE deleted_at IS NULL AND id=ANY($1::uuid[]) ORDER BY id FOR SHARE",[ids]);
+  if(tasks.rows.length!==ids.length){
+   await client.query("ROLLBACK");
+   return res.status(400).json({error:"存在已删除的任务，请重新生成计划"});
+  }
+  await client.query("INSERT INTO daily_schedules(date,schedule) VALUES($1,$2::jsonb) ON CONFLICT(date) DO UPDATE SET schedule=EXCLUDED.schedule,updated_at=now()",[s.date,JSON.stringify(plan)]);
+  await client.query("COMMIT");
+ }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
  res.json({plan});
  }catch(e){next(e);}
 });
@@ -196,7 +275,23 @@ const capacitySchema=z.object({minutes:z.array(z.number().int().min(0).max(1440)
 router.get("/capacity-preferences",async(_req,res,next)=>{try{const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");res.json({preferences:capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30})});}catch(e){next(e);}});
 router.put("/capacity-preferences",async(req,res,next)=>{const p=capacitySchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:"容量设置无效"});try{await pool.query("INSERT INTO capacity_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences",[JSON.stringify(p.data)]);res.json({preferences:p.data});}catch(e){next(e);}});
 const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema});
-router.patch("/lightweight-tasks/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id),p=lightweightPatch.safeParse(req.body);if(!id.success||!p.success)return res.status(400).json({error:"任务数据无效"});try{const t=p.data;const q=await pool.query('UPDATE tasks SET planned_date=CASE WHEN $2 THEN $3 ELSE planned_date END,priority=COALESCE($4,priority),completed=CASE WHEN $5::text IS NULL THEN completed ELSE $5=\'done\' END,in_progress=CASE WHEN $5::text IS NULL THEN in_progress ELSE $5=\'active\' END,estimated_minutes=CASE WHEN $6 THEN $7 ELSE estimated_minutes END,title=COALESCE($8,title),due_date=CASE WHEN $9 THEN $10 ELSE due_date END,updated_at=now() WHERE id=$1 RETURNING id,title,due_date AS "dueDate",priority,completed,category,estimated_minutes AS "estimatedMinutes",created_at AS "createdAt",planned_date AS "plannedDate",in_progress AS "inProgress"',[id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null]);if(!q.rowCount)return res.status(404).json({error:"任务不存在"});res.json({task:q.rows[0]});}catch(e){next(e);}});
+router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
+ const id=z.string().uuid().safeParse(req.params.id),p=lightweightPatch.safeParse(req.body);
+ if(!id.success||!p.success)return res.status(400).json({error:"任务数据无效"});
+ try {
+  const t=p.data;
+  const q=await pool.query(`UPDATE tasks SET planned_date=CASE WHEN $2 THEN $3 ELSE planned_date END,
+   priority=COALESCE($4,priority),completed=COALESCE($5::text='done',completed),
+   completed_at=${completionTime("$5::text='done'")},
+   in_progress=COALESCE($5::text='active',in_progress),
+   estimated_minutes=CASE WHEN $6 THEN $7 ELSE estimated_minutes END,title=COALESCE($8,title),
+   due_date=CASE WHEN $9 THEN $10 ELSE due_date END,updated_at=now()
+   WHERE id=$1 AND deleted_at IS NULL RETURNING ${taskColumns}`,
+   [id.data,t.plannedDate!==undefined,t.plannedDate??null,t.priority??null,t.status??null,t.estimatedMinutes!==undefined,t.estimatedMinutes??null,t.title??null,t.dueDate!==undefined,t.dueDate??null]);
+  if(!q.rowCount)return res.status(404).json({error:"任务不存在"});
+  res.json({task:q.rows[0]});
+ } catch(e){next(e);}
+});
 
 const balanceInput=z.object({start:scheduleDate,end:scheduleDate,useAI:z.boolean().default(false)});
 type BalanceTask={id:string;title:string;dueDate:string|null;plannedDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null;completed:boolean;inProgress:boolean};
@@ -207,7 +302,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  try{
  const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",completed,in_progress AS "inProgress" FROM tasks')).rows as BalanceTask[];
+ const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL')).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
@@ -247,7 +342,7 @@ router.post("/planning/apply",async(req,res,next)=>{
  const parsed=balanceApply.safeParse(req.body?.moves);if(!parsed.success)return res.status(400).json({error:"调整数据无效"});
  const now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(parsed.data.some(t=>t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
- try{const client=await pool.connect();try{await client.query("BEGIN");for(const t of parsed.data){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND NOT completed AND NOT in_progress AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
+ try{const client=await pool.connect();try{await client.query("BEGIN");for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
 });
 
 const secretaryInput=z.object({messages:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().trim().min(1).max(12000)})).min(1).max(24),today:scheduleDate,allowSearch:z.boolean().default(false)}).refine(v=>v.messages[v.messages.length-1].role==="user"&&v.messages.reduce((n,m)=>n+m.content.length,0)<=48000);
@@ -274,8 +369,8 @@ router.post("/ai/secretary",async(req,res)=>{
 });
 
 const projectInput=z.object({id:z.string().uuid(),title:z.string().trim().min(1).max(240),goal:z.string().trim().min(1).max(12000),targetDate:draftSchema.shape.dueDate,conversation:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().max(12000)})).max(24),sources:z.array(z.object({title:z.string().max(300),url:z.string().url().refine(v=>/^https?:\/\//i.test(v)),retrievedAt:z.string().datetime()})).max(100),tasks:z.array(draftSchema.extend({id:z.string().uuid(),dependsOn:z.array(z.string().uuid()).max(9).default([]),waitDays:z.number().int().min(0).max(365).default(0)})).max(10)}).refine(v=>new Set(v.tasks.map(t=>t.id)).size===v.tasks.length&&v.conversation.reduce((n,m)=>n+m.content.length,0)<=48000);
-router.get("/projects",async(_req,res,next)=>{try{const q=await pool.query('SELECT p.id,p.title,p.goal,p.target_date AS "targetDate",p.created_at AS "createdAt",count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id GROUP BY p.id ORDER BY p.created_at DESC');res.json({projects:q.rows});}catch(e){next(e);}});
-router.get("/projects/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"项目编号无效"});try{const q=await pool.query('SELECT id,title,goal,target_date AS "targetDate",conversation,sources FROM personal_projects WHERE id=$1',[id.data]);if(!q.rowCount)return res.status(404).json({error:"项目不存在"});const t=await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,completed,in_progress AS "inProgress",category,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE project_id=$1 ORDER BY created_at,id',[id.data]);res.json({project:q.rows[0],tasks:t.rows});}catch(e){next(e);}});
+router.get("/projects",async(_req,res,next)=>{try{const q=await pool.query('SELECT p.id,p.title,p.goal,p.target_date AS "targetDate",p.created_at AS "createdAt",count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.deleted_at IS NULL GROUP BY p.id ORDER BY p.created_at DESC');res.json({projects:q.rows});}catch(e){next(e);}});
+router.get("/projects/:id",async(req,res,next)=>{const id=z.string().uuid().safeParse(req.params.id);if(!id.success)return res.status(400).json({error:"项目编号无效"});try{const q=await pool.query('SELECT id,title,goal,target_date AS "targetDate",conversation,sources FROM personal_projects WHERE id=$1',[id.data]);if(!q.rowCount)return res.status(404).json({error:"项目不存在"});const t=await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,completed,in_progress AS "inProgress",category,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL ORDER BY created_at,id',[id.data]);res.json({project:q.rows[0],tasks:t.rows});}catch(e){next(e);}});
 router.post("/projects",async(req,res,next)=>{const p=projectInput.safeParse(req.body);if(!p.success)return res.status(400).json({error:"项目数据无效"});const v=p.data;try{backwardPlan(v.tasks.map(t=>({...t,dueDate:t.dueDate??null})),v.targetDate??"2099-12-31","2000-01-01");}catch{return res.status(400).json({error:"项目任务依赖无效或缺少前置任务"});}try{const c=await pool.connect();try{await c.query("BEGIN");await c.query("INSERT INTO personal_projects(id,title,goal,target_date,conversation,sources) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)",[v.id,v.title,v.goal,v.targetDate,JSON.stringify(v.conversation),JSON.stringify(v.sources)]);for(const t of v.tasks)await c.query("INSERT INTO tasks(id,title,due_date,priority,category,estimated_minutes,project_id,depends_on,wait_days) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[t.id,t.title,t.dueDate,t.priority,t.category,t.estimatedMinutes??null,v.id,t.dependsOn,t.waitDays]);await c.query("COMMIT");res.status(201).json({id:v.id});}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}});
 
 router.post("/projects/:id/plan",async(req,res,next)=>{
@@ -286,7 +381,7 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
  if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
  const target=scheduleDate.safeParse(q.rows[0].target_date);
  if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
- const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1',[id.data]);
+ const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[id.data]);
  const now=new Date();const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  const schema=z.array(z.object({id:z.string().uuid(),title:z.string(),dependsOn:z.array(z.string().uuid()),waitDays:z.number().int().min(0).max(365),dueDate:scheduleDate.nullable(),plannedDate:scheduleDate.nullable(),completed:z.boolean(),inProgress:z.boolean()}));
  const rows=schema.safeParse(t.rows);if(!rows.success)return res.status(409).json({error:"项目任务日期或依赖数据无效"});
@@ -302,13 +397,17 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  try{const c=await pool.connect();try{await c.query("BEGIN");
  const p=await c.query("SELECT target_date FROM personal_projects WHERE id=$1 FOR UPDATE",[id.data]);
  const target=scheduleDate.safeParse(p.rows[0]?.target_date);
- const t=await c.query('SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 FOR UPDATE',[id.data]);
+ const projectTasks=await c.query('SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress",deleted_at FROM tasks WHERE project_id=$1 ORDER BY id FOR UPDATE',[id.data]);
+ const activeTasks=projectTasks.rows.filter(row=>row.deleted_at===null);
  if(!target.success){await c.query("ROLLBACK");return res.status(409).json({error:"项目目标已变化"});}
- const suggestions=backwardPlan(t.rows,target.data,today);
- for(const m of moves.data){const row=t.rows.find(x=>x.id===m.id);if(!row||row.completed||row.inProgress||row.plannedDate!==m.from||suggestions.find(x=>x.id===m.id)?.suggestedDate!==m.to){await c.query("ROLLBACK");return res.status(409).json({error:"项目已变化，请重新生成建议"});}}
- const dates=new Map<string,string|null>(t.rows.map(x=>[x.id,moves.data.find(m=>m.id===x.id)?.to??x.plannedDate]));
- for(const row of t.rows){if(row.completed)continue;for(const dep of row.dependsOn){const prior=t.rows.find(x=>x.id===dep);if(prior?.completed)continue;const a=dates.get(dep),b=dates.get(row.id);if(b&&(!a||Date.parse(b)-Date.parse(a)<Math.max(1,prior?.waitDays??0)*86400000)){await c.query("ROLLBACK");return res.status(409).json({error:"所选日期与前置任务冲突"});}}}
- for(const m of moves.data)await c.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND project_id=$3",[m.id,m.to,id.data]);
+ let suggestions;
+ try{suggestions=backwardPlan(activeTasks,target.data,today);}catch{
+  await c.query("ROLLBACK");return res.status(409).json({error:"项目依赖无效，请重新生成建议"});
+ }
+ for(const m of moves.data){const row=activeTasks.find(x=>x.id===m.id);if(!row||row.completed||row.inProgress||row.plannedDate!==m.from||suggestions.find(x=>x.id===m.id)?.suggestedDate!==m.to){await c.query("ROLLBACK");return res.status(409).json({error:"项目已变化，请重新生成建议"});}}
+ const dates=new Map<string,string|null>(activeTasks.map(x=>[x.id,moves.data.find(m=>m.id===x.id)?.to??x.plannedDate]));
+ for(const row of activeTasks){if(row.completed)continue;for(const dep of row.dependsOn){const prior=activeTasks.find(x=>x.id===dep);if(prior?.completed)continue;const a=dates.get(dep),b=dates.get(row.id);if(b&&(!a||Date.parse(b)-Date.parse(a)<Math.max(1,prior?.waitDays??0)*86400000)){await c.query("ROLLBACK");return res.status(409).json({error:"所选日期与前置任务冲突"});}}}
+ for(const m of moves.data)await c.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND project_id=$3 AND deleted_at IS NULL",[m.id,m.to,id.data]);
  await c.query("COMMIT");res.json({ok:true});
  }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}
 });

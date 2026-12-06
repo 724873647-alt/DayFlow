@@ -36,4 +36,7 @@ CREATE INDEX IF NOT EXISTS tasks_due_date_idx ON tasks(due_date);` },
 CREATE TABLE IF NOT EXISTS reflections (id uuid PRIMARY KEY, period text NOT NULL, date text NOT NULL, content text NOT NULL, metrics jsonb, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS time_preferences (id integer PRIMARY KEY CHECK (id=1), preferences jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS daily_schedules (date text PRIMARY KEY, schedule jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());` },
+  { version: 5, name: 'task-lifecycle', sql: `ALTER TABLE tasks
+ ADD COLUMN completed_at timestamptz,
+ ADD COLUMN deleted_at timestamptz;` },
 ];

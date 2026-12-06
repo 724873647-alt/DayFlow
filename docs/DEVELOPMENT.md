@@ -3,7 +3,7 @@
 ## 本次基础版本
 - React + TypeScript + Vite 响应式 Web 工作台，手机端固定四 Tab：计划、资讯、任务、总结，右下角 AI 入口。
 - 任务清单支持新增、完成/撤销、删除、搜索、优先级；API 可连接 PostgreSQL 持久化。
-- API 包含健康检查、任务读取/新增/更新/删除/批量同步、真实模型聊天代理。
+- API 包含健康检查、任务读取、创建、批量创建、更新、软删除、恢复及真实模型聊天代理。
 - PostgreSQL schema 包含 tasks、plans、reflections；迁移脚本可重复执行。
 
 ## 启动
@@ -21,7 +21,7 @@
 - AI_API_KEY、AI_MODEL、AI_BASE_URL：可选的 OpenAI-compatible 模型服务配置。未配置时 AI 明确返回未启用，不伪造回复。
 
 ## 当前边界 / 下一阶段
-此提交是可运行的工程起点，不是 V2.0 全量完成。尚未实现用户注册/登录与多租户隔离、资讯源抓取/订阅/摘要、周期任务与子任务、提醒/推送、语音识别、AI 任务逐条确认与长周期拆解、周/月总结、成就、安卓端、云端部署。当前任务批量同步接口是同一工作空间的基础同步能力，不应在公开部署中作为多用户隔离方案。
+此提交是可运行的工程起点，不是 V2.0 全量完成。尚未实现用户注册/登录与多租户隔离、资讯源抓取/订阅/摘要、周期任务与子任务、提醒/推送、语音识别、AI 任务逐条确认与长周期拆解、周/月总结、成就、安卓端、云端部署。
 
 ## 安全注意
 不要提交真实密钥。正式部署前必须实现身份认证、授权与用户数据隔离，启用 HTTPS、限流、审计日志和生产数据库备份。AI API Key 仅保存在服务端环境变量。
@@ -38,7 +38,7 @@
 
 ### Windows 独立验收
 
-在 `feature/dayflow-v2` 的 PowerShell 中操作。启动 Docker Desktop 并等待引擎就绪。这些命令使用独立容器和回环端口 `55432`。容器就绪后再执行迁移。若名称或端口已占用，换用空闲名称或端口并同步修改连接串。
+在 `feature/dayflow-v2` 的 PowerShell 中操作，使用 Node 22.12+ 的 22 系列、Node 24 或 Node 26+。启动 Docker Desktop 并等待引擎就绪。这些命令使用独立容器和回环端口 `55432`。容器就绪后再执行迁移。若名称或端口已占用，换用空闲名称或端口并同步修改连接串。
 
 ```powershell
 git branch --show-current
@@ -50,14 +50,23 @@ docker exec dayflow-v2-test pg_isready -h 127.0.0.1 -U dayflow -d dayflow_v2_tes
 $env:DAYFLOW_TEST_DATABASE_URL = 'postgresql://dayflow:dayflow-test@127.0.0.1:55432/dayflow_v2_test'
 $env:DATABASE_URL = $env:DAYFLOW_TEST_DATABASE_URL
 $env:DATABASE_DIRECT_URL = $env:DAYFLOW_TEST_DATABASE_URL
+$env:DOTENV_CONFIG_PATH = Join-Path $env:TEMP ('dayflow-test-' + [guid]::NewGuid() + '.env')
 npm.cmd run db:migrate
 npm.cmd run db:migrate
 docker exec dayflow-v2-test psql -U dayflow -d dayflow_v2_test -c 'SELECT version, name, length(checksum), applied_at FROM dayflow_schema_migrations ORDER BY version;'
 docker exec dayflow-v2-test psql -U dayflow -d dayflow_v2_test -c 'SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename;'
 npm.cmd test
 npm.cmd run build
+npm.cmd audit
+npm.cmd audit --omit=dev
 ```
 
-首次迁移应报告应用版本 1–4，第二次应报告已是最新。查询应返回四条历史记录、11 张原有表和一张历史表。配置测试连接串后，集成测试在临时 schema 中覆盖空库、旧库数据与认证会话、重复执行、失败回滚及重试、实际并发锁等待和历史校验。缺少该变量时，PostgreSQL 集成测试会跳过。验收结束可运行 `docker stop dayflow-v2-test`，然后关闭该 PowerShell 会话。
+阶段 01-01 基线首次迁移应用版本 1–4。阶段 01-02 在空库上应用版本 1–5，在已有四个历史版本的库上仅应用版本 5。第二次应报告已是最新。当前查询应返回五条历史记录、11 张原有表和一张历史表。配置测试连接串后，集成测试会用临时 schema 验证升级、认证与任务操作。缺少该变量时，PostgreSQL 集成测试会跳过。验收结束可运行 `docker stop dayflow-v2-test`，然后关闭该 PowerShell 会话。
+
+## V2.0 阶段 01-02 任务数据安全
+
+- 版本 5 新增可空的 `tasks.completed_at` 和 `tasks.deleted_at`。迁移前已完成的任务保留完成状态，完成时间仍为空。重复完成保留原时间，撤销后再次完成时写入新时间。
+- `DELETE /api/tasks/:id` 将任务移入「已删除任务」。`GET /api/tasks/deleted` 读取该列表，`POST /api/tasks/:id/restore` 使用 JSON 请求体 `{}` 恢复任务，保留原状态、项目和依赖。项目计划遇到已删除的前置任务时会提示依赖缺失，恢复前置任务后可重新生成。
+- `PUT /api/tasks/sync` 固定返回 HTTP 410，仓库内无调用方。新增任务使用 `POST /api/tasks` 或 `POST /api/tasks/batch`。浏览器可在任务页展开「已删除任务」并恢复。
 
 手机系统推送延期至 V2.1。
