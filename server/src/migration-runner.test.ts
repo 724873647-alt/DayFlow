@@ -427,6 +427,29 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await request("/tasks")).data.tasks).toHaveLength(3);
     });
 
+    it("rejects stale planning moves for inactive projects and retains their tasks", async () => {
+      await runMigrations(pool,migrations);
+      const project=randomUUID(), child=task({plannedDate:null,dueDate:date});
+      const path="/projects/"+project;
+      expect((await request("/projects","POST",{id:project,title:"Planning guard",goal:"Goal",targetDate:date,conversation:[],sources:[],tasks:[child]})).status).toBe(201);
+      const moves={moves:[{id:child.id,from:null,to:date}]};
+      expect((await request(path+"/plan","POST",{})).status).toBe(200);
+      for(const status of ["paused","completed"]){
+        expect((await request(path,"PATCH",{status})).status).toBe(200);
+        expect((await request(path+"/plan","POST",{})).status).toBe(409);
+        expect((await request(path+"/plan/apply","POST",moves)).status).toBe(409);
+        expect((await request("/planning/apply","POST",moves)).status).toBe(409);
+        const plan=await request("/planning/balance","POST",{start:date,end:date});
+        expect(plan.status).toBe(200);
+        expect(plan.data.moves.map((m:{id:string})=>m.id)).not.toContain(child.id);
+        expect((await request(path)).data.tasks[0]).toMatchObject({id:child.id,plannedDate:null,completed:false});
+      }
+      expect((await request(path,"PATCH",{status:"active"})).status).toBe(200);
+      expect((await request(path+"/plan","POST",{})).status).toBe(200);
+      expect((await request(path,"DELETE",{deleteTasks:false})).status).toBe(204);
+      expect((await request("/planning/apply","POST",moves)).status).toBe(200);
+    });
+
     it("versions local goal cycles, deduplicates progress and preserves history after deletion", async () => {
       await runMigrations(pool,migrations);
       const id=randomUUID(), path="/flexible-goals/"+id;
