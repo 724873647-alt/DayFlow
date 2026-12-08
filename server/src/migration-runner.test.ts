@@ -600,7 +600,9 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       const plan={...generated.data,blocks:[block],unscheduled:[]};
       expect((await request("/daily-schedules/"+date,"PUT",plan)).status).toBe(200);
       expect((await request("/daily-schedules?start="+date+"&end="+date)).data).toEqual({days:[{date,blocks:[block]}]});
-      expect((await move(null,date)).data.error).toContain("已确认");
+      const protectedMove=await move(null,date);
+      expect(protectedMove.status).toBe(409);
+      expect(protectedMove.data.error).toContain("确认的计划时段");
       const prior=task({plannedDate:"2099-12-30",estimatedMinutes:10,waitDays:2});
       const child=task({plannedDate:null,estimatedMinutes:10,dependsOn:[prior.id]});
       const project={id:randomUUID(),title:"Calendar dependency",targetDate:date,tasks:[prior,child]};
