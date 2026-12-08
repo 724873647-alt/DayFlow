@@ -41,7 +41,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
   });
 
   it("installs the original tables and taxonomy tables and records each version only once", async () => {
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     const { rows } = await pool.query(
       "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename",
     );
@@ -53,7 +53,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     ]);
     const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
     const first = (await pool.query(history)).rows;
-    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(first.map(row => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     for (const row of first) {
       expect(row.checksum).toMatch(/^[0-9a-f]{64}$/);
       expect(row.applied_at).toBeInstanceOf(Date);
@@ -70,7 +70,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     const sessions = postgresSessionStore(pool);
     await sessions.create("legacy-token-hash", generation, new Date(Date.now() + 60_000), "");
 
-    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(await runMigrations(pool, migrations)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     expect((await pool.query("SELECT title, estimated_minutes FROM tasks WHERE id = $1", [taskId])).rows)
       .toEqual([{ title: "legacy", estimated_minutes: 30 }]);
     expect(await activateCredentials(pool, "legacy-fingerprint")).toBe(generation);
@@ -83,7 +83,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     await expect(runMigrations(pool, invalid)).rejects.toThrow("Migration 3 (broken) failed");
     expect((await pool.query("SELECT to_regclass('tasks') AS tasks")).rows[0].tasks).toBeNull();
     expect((await pool.query("SELECT version FROM dayflow_schema_migrations")).rows).toEqual([{ version: 1 }]);
-    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(await runMigrations(pool, migrations)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
   });
 
   it("upgrades version 5 and preserves legacy names, IDs and history while seeding the complete taxonomy", async () => {
@@ -140,7 +140,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
         await settled;
       }
     }
-    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], []]));
+    expect(await Promise.all(runners)).toEqual(expect.arrayContaining([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], []]));
   });
 
   it("upgrades V6 projects and tags without changing IDs, associations or migration checksums", async () => {
@@ -177,7 +177,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     await pool.query("INSERT INTO personal_projects(id,title,goal,category_id,archived_at) VALUES($1,'旧项目','',$2,now())",[project,child.id]);
     await pool.query("INSERT INTO flexible_goals(id,title,cycle,target_count,start_date) VALUES($1,'旧目标','week',3,'2025-01-08')",[goal]);
     await pool.query("INSERT INTO flexible_goal_progress VALUES($1,'2025-01-06',4)",[goal]);
-    expect(await runMigrations(pool,migrations)).toEqual([8, 9, 10]);
+    expect(await runMigrations(pool,migrations)).toEqual([8, 9, 10, 11]);
     expect(await runMigrations(pool,migrations)).toEqual([]);
     expect((await pool.query(history)).rows.slice(0,7)).toEqual(before);
     expect((await pool.query("SELECT category_id,previous_category_id FROM tasks WHERE id=$1",[task])).rows[0])
@@ -187,7 +187,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
     expect((await pool.query("SELECT parent_id,hidden FROM categories WHERE id=$1",[custom.id])).rows[0]).toEqual({parent_id:null,hidden:false});
     expect((await pool.query("SELECT tags.hidden FROM task_tags JOIN tags ON tag_id=tags.id WHERE task_id=$1",[task])).rows[0].hidden).toBe(true);
     expect((await pool.query("SELECT completed_count,version_date FROM flexible_goal_progress WHERE goal_id=$1",[goal])).rows[0])
-      .toEqual({completed_count:4,version_date:null});
+      .toEqual({completed_count:"4",version_date:null});
     expect((await pool.query("SELECT count(*)::int AS count FROM flexible_goal_events WHERE goal_id=$1",[goal])).rows[0].count).toBe(0);
   });
 
@@ -261,7 +261,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       await pool.query("INSERT INTO tasks(id,title,completed) VALUES($1,$2,true)", [old.id, old.title]);
       const history = "SELECT * FROM dayflow_schema_migrations ORDER BY version";
       const previous = (await pool.query(history)).rows;
-      expect(await runMigrations(pool, migrations)).toEqual([5, 6, 7, 8, 9, 10]);
+      expect(await runMigrations(pool, migrations)).toEqual([5, 6, 7, 8, 9, 10, 11]);
       expect((await pool.query(history)).rows.slice(0, 4)).toEqual(previous);
       expect((await pool.query("SELECT column_name,data_type,is_nullable FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='tasks' AND column_name IN ('completed_at','deleted_at') ORDER BY column_name")).rows)
         .toEqual(["completed_at", "deleted_at"].map(column_name => ({
@@ -281,7 +281,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       const t=task();
       await pool.query("INSERT INTO tasks(id,title,completed,completed_at,estimated_minutes) VALUES($1,$2,true,clock_timestamp(),25)",[t.id,t.title]);
       const before=(await pool.query("SELECT completed_at,estimated_minutes FROM tasks WHERE id=$1",[t.id])).rows[0];
-      expect(await runMigrations(pool,migrations)).toEqual([9, 10]);
+      expect(await runMigrations(pool,migrations)).toEqual([9, 10, 11]);
       expect(await runMigrations(pool,migrations)).toEqual([]);
       const path="/tasks/"+t.id, light="/lightweight-tasks/"+t.id;
       const read=async()=> (await request("/tasks")).data.tasks.find((row:{id:string})=>row.id===t.id);
@@ -304,7 +304,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       await runMigrations(pool,migrations.slice(0,9));
       const t=task(), unknown=task();
       await pool.query("INSERT INTO tasks(id,title,completed,completed_at,actual_minutes) VALUES($1,$2,true,clock_timestamp(),NULL),($3,$4,true,NULL,NULL)",[t.id,t.title,unknown.id,unknown.title]);
-      expect(await runMigrations(pool,migrations)).toEqual([10]);
+      expect(await runMigrations(pool,migrations)).toEqual([10, 11]);
       expect(await runMigrations(pool,migrations)).toEqual([]);
       const history=async()=> (await pool.query("SELECT completed_at,revoked_at,actual_minutes FROM task_completion_history WHERE task_id=$1 ORDER BY id",[t.id])).rows;
       expect(await history()).toMatchObject([{revoked_at:null,actual_minutes:null}]);
@@ -423,7 +423,11 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await request("/projects")).data.projects[0]).toMatchObject({title:"改名项目",status:"paused",total:2,completed:1});
       expect((await request("/tasks/"+another,"DELETE")).status).toBe(204);
       expect((await request(path)).data.deletedTasks).toMatchObject([{id:another}]);
-      expect((await request(path,"PATCH",{archived:true})).status).toBe(400);
+      expect((await request(path,"PATCH",{archived:true})).status).toBe(200);
+      expect((await request("/projects")).data.projects).toEqual([]);
+      expect((await request("/projects?view=archived")).data.projects[0]).toMatchObject({id,status:"paused",completed:1});
+      expect((await request(path,"PATCH",{status:"active"})).status).toBe(409);
+      expect((await request(path,"PATCH",{archived:false})).status).toBe(200);
       const requestId=randomUUID();
       expect((await request(path,"DELETE",{deleteTasks:true,requestId})).status).toBe(204);
       expect((await request(path+"/tasks","POST",{id:randomUUID(),title:"拒绝添加"})).status).toBe(409);
@@ -465,13 +469,16 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await move(loose.id,null)).status).toBe(200);
       const old=(await request("/lightweight-tasks/"+first.id,"PATCH",{status:"done"})).data.task.completedAt;
       const body={status:"completed",completeTasks:true,requestId:randomUUID()};
-      expect((await request("/projects/"+source,"PATCH",body)).status).toBe(200);
+      expect((await request("/projects/"+source,"PATCH",body)).data).toMatchObject({completed:true,celebrate:true});
       const completed=(await request("/projects/"+source)).data.tasks;
       expect(completed.find((row:{id:string})=>row.id===first.id).completedAt).toBe(old);
       expect(completed.find((row:{id:string})=>row.id===second.id).completedAt).toEqual(expect.any(String));
       expect((await move(loose.id,source)).status).toBe(200);
-      expect((await request("/projects/"+source,"PATCH",body)).status).toBe(200);
+      expect((await request("/projects/"+source,"PATCH",body)).data).toMatchObject({completed:false,celebrate:false});
       expect((await request("/projects/"+source)).data.tasks.find((row:{id:string})=>row.id===loose.id).completed).toBe(false);
+      expect((await request("/projects/"+source,"PATCH",{status:"active"})).status).toBe(200);
+      expect((await request("/projects/"+source,"PATCH",{status:"completed",requestId:randomUUID()})).data)
+        .toMatchObject({completed:true,celebrate:false});
       expect((await request("/projects/"+source,"DELETE",{deleteTasks:false})).status).toBe(204);
       expect((await request("/tasks")).data.tasks).toHaveLength(3);
     });
@@ -515,6 +522,7 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       const first={requestId:randomUUID(),periodStart:goal.periodStart,delta:1};
       const attempts=await Promise.all([request(path+"/progress","POST",first),request(path+"/progress","POST",first)]);
       expect(attempts.map(result=>result.data.completedCount)).toEqual([1,1]);
+      expect(attempts.filter(result=>result.data.achieved)).toHaveLength(1);
       expect((await request(path+"/progress","POST",{...first,delta:-1})).status).toBe(409);
       expect((await request(path+"/progress","POST",{...first,requestId:randomUUID()})).data.completedCount).toBe(2);
       expect((await request(path+"/progress","POST",{...first,requestId:randomUUID(),delta:-1})).data.completedCount).toBe(1);
@@ -530,8 +538,25 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(planner.data.reservations).toEqual(expect.arrayContaining([expect.objectContaining({remaining:5,minutes:100})]));
       expect((await request(path,"DELETE")).status).toBe(200);
       expect((await request("/flexible-goals?date="+today)).data.goals).toEqual([]);
+      expect((await request("/flexible-goals/past")).data.goals).toEqual([{id,title:"训练"}]);
       expect((await request(path+"/history")).data.history[0].completedCount).toBe(1);
       expect((await pool.query("SELECT count(*)::int AS n FROM flexible_goal_events WHERE goal_id=$1",[id])).rows[0].n).toBe(3);
+    });
+
+    it("keeps goal history accurate beyond the old quota and celebrates a threshold only once", async () => {
+      await runMigrations(pool,migrations);
+      const id=randomUUID(), path="/flexible-goals/"+id;
+      expect((await request("/flexible-goals","POST",{id,title:"日常目标",cycle:"day",targetCount:1,repeat:true})).status).toBe(201);
+      const {periodStart}=(await request("/flexible-goals")).data.goals[0];
+      const record=(delta:1|-1)=>request(path+"/progress","POST",{requestId:randomUUID(),periodStart,delta});
+      expect((await record(1)).data).toEqual({completedCount:1,achieved:true});
+      expect((await record(-1)).data.completedCount).toBe(0);
+      expect((await record(1)).data).toEqual({completedCount:1,achieved:false});
+      await pool.query("UPDATE flexible_goal_progress SET completed_count=100000 WHERE goal_id=$1",[id]);
+      expect((await record(1)).data).toEqual({completedCount:100001,achieved:false});
+      expect((await request(path+"/history")).data.history[0])
+        .toMatchObject({periodStart,cycle:"day",targetCount:1,completedCount:100001});
+      expect((await record(-1)).data.completedCount).toBe(100000);
     });
 
     it("resets repeating daily and monthly periods and keeps one-time goals in their first period", async () => {

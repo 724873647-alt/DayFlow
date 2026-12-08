@@ -1,28 +1,31 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, Circle, Flag, PartyPopper } from "lucide-react";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
 import type { Task } from "./App";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
+import { projectJourney, type JourneyTask } from "./project-journey";
 
 const statuses = { active: "进行中", paused: "已暂停", completed: "已完成" };
 type Status = keyof typeof statuses;
-type View = "active" | "deleted";
+type View = "active" | "archived" | "deleted";
 type Project = TaskClassification & {
   id: string; title: string; goal: string; targetDate: string | null; status: Status;
-  deletedAt: string | null; total: number; completed: number;
+  deletedAt: string | null; archivedAt: string | null; total: number; completed: number;
+  journeyTasks: JourneyTask[];
 };
 type ProjectDetail = {
   project: Project & {
     conversation: { role: string; content: string }[];
     sources: { title: string; url: string; retrievedAt: string }[];
   };
-  tasks: Task[];
+  tasks: (Task & JourneyTask)[];
   deletedTasks: Task[];
 };
 type ProjectDraft = TaskClassification & { title: string; goal: string; targetDate: string; status: Status };
 
-export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, online, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, renderPlan }: {
+export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, online, today, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, renderPlan }: {
   createRequest?: number; onCreateRequestHandled?: () => void;
-  api: string; online: boolean; tasks: Task[]; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
+  api: string; online: boolean; today: string; tasks: Task[]; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
   onReload: () => Promise<void>; onEditTask: (task: Task) => void;
   renderPlan: (id: string, target: string | null) => ReactNode;
 }) {
@@ -40,6 +43,8 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
   const [version, setVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [feedback, setFeedback] = useState<{ text: string; celebration?: boolean; undo?: () => Promise<void> }>();
+  const locked = useRef(false);
   useEffect(() => {
     if (createRequest && online) { setEditor("new"); onCreateRequestHandled?.(); }
   }, [createRequest, online, onCreateRequestHandled]);
@@ -82,8 +87,11 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
   }
 
   async function run(operation: () => Promise<unknown>) {
+    if (locked.current) return;
+    locked.current = true;
     try { await operation(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
+    finally { locked.current = false; }
   }
 
   function open(id: string | null) {
@@ -93,11 +101,24 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
     setExistingTask("");
     setMoving(null);
     setError("");
+    setFeedback(undefined);
   }
 
   const project = detail?.project;
-  const editable = Boolean(project && !project.deletedAt);
+  const editable = Boolean(project && !project.deletedAt && !project.archivedAt);
   const projectPath = "/projects/" + selected;
+  const journey = projectJourney(detail?.tasks ?? [], today);
+
+  async function setTaskCompleted(task: Task, completed: boolean) {
+    await mutate("/lightweight-tasks/" + task.id, "PATCH", { status: completed ? "done" : "pending" }, true);
+    setFeedback({
+      text: completed ? "已完成「" + task.title + "」" : "已撤销任务完成",
+      undo: completed ? async () => {
+        await mutate("/lightweight-tasks/" + task.id, "PATCH", { status: task.inProgress ? "active" : "pending" }, true);
+        setFeedback({ text: "已撤销任务完成" });
+      } : undefined,
+    });
+  }
 
   async function changeMembership(task: Task, projectId: string | null) {
     await mutate("/tasks/" + task.id + "/project", "PATCH", { projectId }, true);
@@ -107,11 +128,19 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
 
   return <section className="projects-view">
     <div className="page-heading">
-      <h1>我的事务</h1>
+      <h1>项目</h1>
       {!selected && <button className="primary-button" disabled={!online || busy} onClick={() => setEditor("new")}>新建项目</button>}
     </div>
     {!online && <p>数据库未连接。</p>}
     {error && <p role="alert">{error}</p>}
+    <div className="project-feedback">
+      <div role="status" data-celebration={feedback?.celebration || undefined}>
+        {feedback?.celebration && <PartyPopper size={20} aria-hidden="true"/>}
+        {feedback?.text}
+      </div>
+      {feedback?.undo && <button className="text-button" disabled={busy}
+        onClick={() => void run(feedback.undo!)}>撤销</button>}
+    </div>
     {selected ? <>
       <button className="text-button" disabled={busy} onClick={() => open(null)}>返回项目列表</button>
       {project && detail && <>
@@ -120,15 +149,26 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
           {editable && <details className="project-menu"><summary>项目操作</summary>
             <button className="text-button" disabled={busy} onClick={() => setEditor(project)}>编辑项目</button>
 
-            {project.status !== "completed" && <button className="text-button" disabled={busy} onClick={() => void run(() =>
-              mutate(projectPath, "PATCH", { status: project.status === "active" ? "paused" : "active" }))}>
+            {project.status !== "completed" && <button className="text-button" disabled={busy} onClick={() => void run(async () => {
+              await mutate(projectPath, "PATCH", { status: project.status === "active" ? "paused" : "active" });
+              setFeedback({ text: project.status === "active" ? "项目已暂停" : "项目已恢复" });
+            })}>
               {project.status === "active" ? "暂停项目" : "继续项目"}
             </button>}
+            <button className="text-button" disabled={busy} onClick={() => void run(async () => {
+              await mutate(projectPath, "PATCH", { archived: true });
+              setFeedback({ text: "项目已归档" });
+            })}>归档项目</button>
             <button className="text-button" disabled={busy}
               onClick={() => setDecision({ kind: "delete", requestId: crypto.randomUUID() })}>删除项目</button>
           </details>}
           {project.deletedAt && <button className="text-button" disabled={busy}
             onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}, true); open(null); })}>恢复项目</button>}
+          {!project.deletedAt && project.archivedAt && <button className="text-button" disabled={busy}
+            onClick={() => void run(async () => {
+              await mutate(projectPath, "PATCH", { archived: false });
+              setFeedback({ text: "已取消归档" });
+            })}>取消归档</button>}
         </div>
         {editable && <div className="project-actions">
           {project.status === "completed" ? <button className="primary-button" disabled={busy}
@@ -137,10 +177,30 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
               onClick={() => setDecision({ kind: "complete", requestId: crypto.randomUUID() })}>完成项目</button>}
         </div>}
         {project.goal && <p>{project.goal}</p>}
-        <p>{project.deletedAt ? "已删除" : statuses[project.status]}
+        <p>{project.deletedAt ? "已删除" : project.archivedAt ? "已归档 · " + statuses[project.status] : statuses[project.status]}
           {" · "}{project.targetDate ?? "未设置目标日期"}
-          {" · 已完成 "}{detail.tasks.filter(task => task.completed).length}/{detail.tasks.length}
         </p>
+        <section className="project-journey" aria-labelledby="project-journey-title">
+          <h3 id="project-journey-title">项目旅程</h3>
+          <ProjectProgress completed={journey.completed} total={detail.tasks.length}/>
+          {editable && project.status === "active" && <div className="project-next">
+            <strong>下一步</strong>
+            {journey.next ? <a href={"#project-step-" + journey.next.id}>{journey.next.title}</a>
+              : <span>{nextMessage(detail.tasks.length, journey.completed)}</span>}
+          </div>}
+          {journey.steps.length > 0 && <ol className="project-stages">
+            {journey.steps.map(({ task, dependencies, reason }) => <li key={task.id}>
+              {task.completed ? <Check aria-hidden="true"/> : <Circle aria-hidden="true"/>}
+              <div>
+                <strong>{task.title}</strong>
+                <small>{task.completed ? "已完成" : reason ?? "待完成"}
+                  {dependencies.length > 0 && " · 前置：" + dependencies.map(prior => prior?.title ?? "已删除或不可用的任务").join("、")}
+                  {task.waitDays ? " · 完成后等待 " + task.waitDays + " 天" : ""}</small>
+              </div>
+            </li>)}
+            <li><Flag aria-hidden="true"/><div><strong>项目完成</strong><small>{project.status === "completed" ? "已完成" : "待确认"}</small></div></li>
+          </ol>}
+        </section>
         <h3>项目任务</h3>
         {editable && <form className="project-actions" onSubmit={event => {
           event.preventDefault();
@@ -167,8 +227,11 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         </details>}
         {detail.tasks.map(task => <div key={task.id} className="project-task">
           <label>
-            <input type="checkbox" checked={task.completed} disabled={!editable || busy}
-              onChange={event => void run(() => mutate("/lightweight-tasks/" + task.id, "PATCH", { status: event.target.checked ? "done" : "pending" }, true))}/>
+            <input id={"project-step-" + task.id} type="checkbox" checked={task.completed} disabled={!editable || busy}
+              onChange={event => {
+                const completed = event.currentTarget.checked;
+                void run(() => setTaskCompleted(task, completed));
+              }}/>
             {task.title}
           </label>
           {task.category && task.category !== "收件箱" && <small>{task.category}</small>}
@@ -203,13 +266,17 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
       <label>项目列表 <select aria-label="项目列表" value={view} onChange={event => {
         setProjects([]); setView(event.target.value as View); setError("");
       }}>
-        <option value="active">当前项目</option><option value="deleted">已删除</option>
+        <option value="active">当前项目</option><option value="archived">已归档</option><option value="deleted">已删除</option>
       </select></label>
-      {projects.map(item => <div className="project-card" key={item.id}>
+      <div className="project-grid">{projects.map(item => {
+        const next = projectJourney(item.journeyTasks ?? [], today).next;
+        return <article className="project-card" key={item.id}>
         <button className="text-button" onClick={() => open(item.id)}>{item.title}</button>
-        <p>{statuses[item.status]} · {item.completed}/{item.total} 项已完成{item.targetDate ? " · " + item.targetDate : ""}</p>
-        <progress aria-label="项目进度" max={Math.max(1, item.total)} value={item.completed}/>
-      </div>)}
+        <p>{statuses[item.status]}{item.targetDate ? " · " + item.targetDate : ""}</p>
+        <ProjectProgress completed={item.completed} total={item.total}/>
+        {view === "active" && item.status === "active" && <p>下一步 · {next?.title ?? nextMessage(item.total, item.completed)}</p>}
+      </article>;
+      })}</div>
     </>}
     {decision && detail && <WorkspaceDialog variant="modal project-editor" label={decision.kind === "complete" ? "完成项目" : "删除项目"}
       onClose={() => { if (!busy) setDecision(null); }}>
@@ -221,7 +288,15 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
           {[false, true].map(include => <button key={String(include)} className={include ? "primary-button" : "text-button"} disabled={busy}
             onClick={() => void run(async () => {
               if (decision.kind === "complete") {
-                await mutate(projectPath, "PATCH", { status: "completed", completeTasks: include, requestId: decision.requestId }, include);
+                const result = await mutate(projectPath, "PATCH", { status: "completed", completeTasks: include, requestId: decision.requestId }, include);
+                setFeedback({
+                  text: "项目已完成",
+                  celebration: result.celebrate === true,
+                  undo: result.completed === true && !include ? async () => {
+                    await mutate(projectPath, "PATCH", { status: detail.project.status });
+                    setFeedback({ text: "已撤销项目完成" });
+                  } : undefined,
+                });
               } else {
                 await mutate(projectPath, "DELETE", { deleteTasks: include, requestId: decision.requestId }, include);
                 open(null);
@@ -261,6 +336,18 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         setEditor(null);
       }}/>}
   </section>;
+}
+
+function nextMessage(total: number, completed: number) {
+  if (total === 0) return "添加第一个子任务";
+  return total === completed ? "确认完成项目" : "等待前置任务、等待期或计划日期";
+}
+
+function ProjectProgress({ completed, total }: { completed: number; total: number }) {
+  return <div className="project-progress">
+    <span>子任务已完成 {completed}/{total}</span>
+    <progress aria-label="子任务完成进度" max={Math.max(1, total)} value={completed}/>
+  </div>;
 }
 
 function ProjectEditor({ project, taxonomy, tagPending, onCreateTag, onClose, onSave }: {

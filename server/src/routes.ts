@@ -565,7 +565,7 @@ const projectInput=projectFields.extend({
  sources:z.array(z.object({title:z.string().max(300),url:z.string().url().refine(v=>/^https?:\/\//i.test(v)),retrievedAt:z.string().datetime()})).max(100).default([]),
  tasks:z.array(projectTaskInput).max(10).default([]),
 }).refine(v=>new Set(v.tasks.map(t=>t.id)).size===v.tasks.length&&v.conversation.reduce((n,m)=>n+m.content.length,0)<=48000);
-const projectColumns='p.id,p.title,p.goal,p.target_date AS "targetDate",p.status,p.deleted_at AS "deletedAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.category_id AS "categoryId",ARRAY(SELECT tag_id FROM project_tags WHERE project_id=p.id ORDER BY tag_id) AS "tagIds"';
+const projectColumns='p.id,p.title,p.goal,p.target_date AS "targetDate",p.status,p.archived_at AS "archivedAt",p.deleted_at AS "deletedAt",p.created_at AS "createdAt",p.updated_at AS "updatedAt",p.category_id AS "categoryId",ARRAY(SELECT tag_id FROM project_tags WHERE project_id=p.id ORDER BY tag_id) AS "tagIds"';
 
 async function newProjectAction(client: PoolClient, projectId:string, requestId?:string) {
  if(!requestId)return true;
@@ -582,10 +582,15 @@ async function projectCategory(client: PoolClient,id?:string) {
 
 router.get("/projects",async(req,res,next)=>{
  try {
-  const view=z.enum(["active","deleted"]).default("active").parse(req.query.view);
-  const q=await pool.query(`SELECT ${projectColumns},count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed
+  const view=z.enum(["active","archived","deleted"]).default("active").parse(req.query.view);
+  const q=await pool.query(`SELECT ${projectColumns},count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed,
+   COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'completed',t.completed,
+     'dependsOn',t.depends_on,'waitDays',t.wait_days,'completedAt',t.completed_at,
+     'plannedDate',t.planned_date,'inProgress',t.in_progress) ORDER BY t.created_at,t.id)
+     FILTER (WHERE t.id IS NOT NULL AND p.status='active' AND p.archived_at IS NULL AND p.deleted_at IS NULL),'[]') AS "journeyTasks"
    FROM personal_projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.deleted_at IS NULL
-   WHERE (p.deleted_at IS NOT NULL)=($1='deleted')
+   WHERE CASE WHEN $1='deleted' THEN p.deleted_at IS NOT NULL
+    ELSE p.deleted_at IS NULL AND (p.archived_at IS NOT NULL)=($1='archived') END
    GROUP BY p.id ORDER BY p.created_at DESC,p.id`,[view]);
   res.json({projects:q.rows});
  }catch(e){next(e);}
@@ -596,7 +601,7 @@ router.get("/projects/:id",async(req,res,next)=>{
   const id=z.string().uuid().parse(req.params.id);
   const q=await pool.query(`SELECT ${projectColumns},p.conversation,p.sources FROM personal_projects p WHERE p.id=$1`,[id]);
   if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
-  const t=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE project_id=$1 ORDER BY created_at,id`,[id]);
+  const t=await pool.query(`SELECT ${taskColumns},depends_on AS "dependsOn",wait_days AS "waitDays" FROM tasks WHERE project_id=$1 ORDER BY created_at,id`,[id]);
   res.json({project:q.rows[0],tasks:t.rows.filter(task=>!task.deletedAt),deletedTasks:t.rows.filter(task=>task.deletedAt)});
  }catch(e){next(e);}
 });
@@ -622,23 +627,30 @@ router.post("/projects",async(req,res,next)=>{
 router.patch("/projects/:id",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const input=projectFields.partial().extend({completeTasks:z.boolean().optional(),requestId:z.string().uuid().optional()}).strict()
-   .refine(value=>Object.keys(value).length>0&&(!value.completeTasks||value.status==="completed")&&(!value.requestId||value.status==="completed")).parse(req.body);
-  await inTransaction(async client=>{
-   const q=await client.query("SELECT category_id FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+  const input=projectFields.partial().extend({archived:z.boolean().optional(),completeTasks:z.boolean().optional(),requestId:z.string().uuid().optional()}).strict()
+   .refine(value=>Object.keys(value).length>0&&(!value.completeTasks||value.status==="completed")&&(!value.requestId||value.status==="completed")
+     &&(value.archived===undefined||value.status===undefined)).parse(req.body);
+  const result=await inTransaction(async client=>{
+   const q=await client.query("SELECT category_id,status,archived_at,completion_celebrated FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
    if(!q.rowCount)throw new TaxonomyError(404,"项目不存在或已删除");
    const old=q.rows[0];
-   if(!(await newProjectAction(client,id,input.requestId)))return;
+   if(!(await newProjectAction(client,id,input.requestId)))return {completed:false,celebrate:false};
+   if(old.archived_at&&input.status)throw new TaxonomyError(409,"请先取消归档");
+   const completed=input.status==="completed"&&old.status!=="completed";
    const categoryId=input.categoryId&&input.categoryId.toLowerCase()!==old.category_id
     ?await projectCategory(client,input.categoryId):old.category_id;
    await client.query(`UPDATE personal_projects SET title=COALESCE($2,title),goal=COALESCE($3,goal),
     target_date=CASE WHEN $4 THEN $5 ELSE target_date END,status=COALESCE($6,status),category_id=$7,
-    updated_at=now() WHERE id=$1`,[id,input.title??null,input.goal??null,input.targetDate!==undefined,input.targetDate??null,input.status??null,categoryId]);
+    archived_at=CASE WHEN $8 THEN COALESCE(archived_at,now()) WHEN NOT $8 THEN NULL ELSE archived_at END,
+    completion_celebrated=completion_celebrated OR $9,
+    updated_at=now() WHERE id=$1`,[id,input.title??null,input.goal??null,input.targetDate!==undefined,input.targetDate??null,
+    input.archived&&old.status==="active"?"paused":input.status??null,categoryId,input.archived??null,completed]);
    if(input.tagIds)await replaceProjectTags(client,id,input.tagIds);
    if(input.completeTasks)await client.query(`UPDATE tasks SET completed=true,in_progress=false,
     completed_at=clock_timestamp(),updated_at=now() WHERE project_id=$1 AND deleted_at IS NULL AND NOT completed`,[id]);
+   return {completed,celebrate:completed&&!old.completion_celebrated};
   });
-  res.json({ok:true});
+  res.json({ok:true,...result});
  }catch(e){next(e);}
 });
 

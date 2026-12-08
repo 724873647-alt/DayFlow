@@ -44,7 +44,7 @@ goalRouter.get("/flexible-goals", async (req, res, next) => {
       FROM flexible_goals g ${activeVersion(day)}
       LEFT JOIN flexible_goal_progress p ON p.goal_id=g.id AND p.period_start=${period(day)}
       WHERE NOT g.archived AND ${activePeriod(day)} ORDER BY g.created_at DESC,g.id`, [selected ?? null]);
-    res.json({ goals: rows });
+    res.json({ goals: rows.map(row => ({ ...row, completedCount: Number(row.completedCount) })) });
   } catch (error) { next(error); }
 });
 
@@ -124,35 +124,38 @@ goalRouter.post("/flexible-goals/:id/progress", async (req, res, next) => {
   try {
     const id = uuid.parse(req.params.id);
     const input = z.object({ requestId: uuid, delta: z.union([z.literal(1),z.literal(-1)]), periodStart: date }).strict().parse(req.body);
-    const completedCount = await inTransaction(async client => {
+    const progress = await inTransaction(async client => {
       const locked = await client.query(`SELECT g.paused,g.archived,${localToday}::text AS today
         FROM flexible_goals g WHERE id=$1 FOR UPDATE`, [id]);
       if (!locked.rowCount) throw new TaxonomyError(404,"目标不存在");
       const goal = locked.rows[0];
       const previous = await client.query(`SELECT period_start::text,delta FROM flexible_goal_events WHERE goal_id=$1 AND request_id=$2`, [id,input.requestId]);
-      const count = await client.query<{completed_count:number}>(
-        "SELECT completed_count FROM flexible_goal_progress WHERE goal_id=$1 AND period_start=$2", [id,input.periodStart],
+      const count = await client.query<{completed_count:string; achieved:boolean}>(
+        "SELECT completed_count,achieved FROM flexible_goal_progress WHERE goal_id=$1 AND period_start=$2", [id,input.periodStart],
       );
-      const current = count.rows[0]?.completed_count ?? 0;
+      const current = BigInt(count.rows[0]?.completed_count ?? 0);
       if (previous.rowCount) {
         if (previous.rows[0].period_start!==input.periodStart || previous.rows[0].delta!==input.delta)
           throw new TaxonomyError(409,"重复请求内容不一致");
-        return current;
+        return { completedCount: Number(current), achieved: false };
       }
-      const version = await client.query(`SELECT ${period("$2::date")}::text AS period,v.effective_date::text AS version_date
+      const version = await client.query(`SELECT ${period("$2::date")}::text AS period,v.effective_date::text AS version_date,v.target_count
         FROM flexible_goals g ${activeVersion("$2::date")} WHERE g.id=$1 AND ${activePeriod("$2::date")}`, [id,goal.today]);
       if (goal.paused || goal.archived || version.rows[0]?.period!==input.periodStart)
         throw new TaxonomyError(409,"目标已暂停、删除或周期已变化，请刷新");
-      const updated = current + input.delta;
-      if (updated<0 || updated>100000) throw new TaxonomyError(409,"完成次数已达边界");
-      await client.query(`INSERT INTO flexible_goal_progress(goal_id,period_start,completed_count,version_date) VALUES($1,$2,$3,$4)
-        ON CONFLICT(goal_id,period_start) DO UPDATE SET completed_count=EXCLUDED.completed_count`,
-      [id,input.periodStart,updated,version.rows[0].version_date]);
+      const updated = current + BigInt(input.delta);
+      if (updated<0n) throw new TaxonomyError(409,"暂无可撤销的记录");
+      const target = BigInt(version.rows[0].target_count);
+      const achieved = !count.rows[0]?.achieved && current < target && updated === target;
+      await client.query(`INSERT INTO flexible_goal_progress(goal_id,period_start,completed_count,version_date,achieved) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(goal_id,period_start) DO UPDATE SET completed_count=EXCLUDED.completed_count,
+        achieved=flexible_goal_progress.achieved OR EXCLUDED.achieved`,
+      [id,input.periodStart,updated.toString(),version.rows[0].version_date,achieved]);
       await client.query("INSERT INTO flexible_goal_events(goal_id,request_id,period_start,delta) VALUES($1,$2,$3,$4)",
         [id,input.requestId,input.periodStart,input.delta]);
-      return updated;
+      return { completedCount: Number(updated), achieved };
     });
-    res.json({ completedCount });
+    res.json(progress);
   } catch (error) { next(error); }
 });
 
@@ -163,7 +166,17 @@ goalRouter.get("/flexible-goals/:id/history", async (req, res, next) => {
       v.cycle,v.target_count AS "targetCount",v.estimated_minutes AS "estimatedMinutes"
       FROM flexible_goal_progress p LEFT JOIN flexible_goal_versions v
       ON v.goal_id=p.goal_id AND v.effective_date=p.version_date
-      WHERE p.goal_id=$1 ORDER BY p.period_start DESC LIMIT 100`, [id]);
-    res.json({ history: rows });
+      WHERE p.goal_id=$1 ORDER BY p.period_start DESC`, [id]);
+    res.json({ history: rows.map(row => ({ ...row, completedCount: Number(row.completedCount) })) });
+  } catch (error) { next(error); }
+});
+
+goalRouter.get("/flexible-goals/past", async (_req, res, next) => {
+  try {
+    const { rows } = await pool.query(`SELECT g.id,g.title FROM flexible_goals g ${activeVersion(localToday)}
+      WHERE (g.archived OR NOT ${activePeriod(localToday)})
+      AND EXISTS (SELECT 1 FROM flexible_goal_progress WHERE goal_id=g.id)
+      ORDER BY g.created_at DESC,g.id`);
+    res.json({ goals: rows });
   } catch (error) { next(error); }
 });

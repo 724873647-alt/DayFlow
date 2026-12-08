@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
-import { readDevicePreference, WorkspaceDialog, writeDevicePreference } from "./WorkspaceNavigation";
+import { WorkspaceDialog } from "./WorkspaceNavigation";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 
 const cycles = { day: "每日", week: "每周", month: "每月" };
@@ -22,9 +22,9 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [activity, setActivity] = useState<{ id: string; count: number; achievement: boolean }>();
-  const achievements = useRef(new Set<string>());
   const locked = useRef(false);
   const [history, setHistory] = useState<{ id: string; rows: History[] } | null>(null);
+  const [pastGoals, setPastGoals] = useState<Pick<Goal, "id" | "title">[] | null>(null);
   const base = api + "/flexible-goals";
 
   async function read(response: Response) {
@@ -69,21 +69,21 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     };
     const response = await send().catch(() => send());
     const data = await read(response);
-    setGoals(current => current.map(item => item.id === goal.id ? { ...item, completedCount: data.completedCount } : item));
-    if (todayView) {
-      const key = `goal-achieved:${goal.id}`;
-      const stamp = goal.periodStart;
-      const achievement = delta === 1 && goal.completedCount < goal.targetCount && data.completedCount === goal.targetCount &&
-        readDevicePreference(key) !== stamp && !achievements.current.has(key + stamp);
-      if (achievement) {
-        achievements.current.add(key + stamp);
-        writeDevicePreference(key, stamp);
-      }
-      setActivity(delta === 1 ? { id: goal.id, count: data.completedCount, achievement } : undefined);
-      setNotice(achievement ? `${goal.title} · 本期目标已达成` : `${goal.title} · 已${delta === 1 ? "记录" : "撤销"}一次`);
-    }
-    setHistory(null);
+    setGoals(current => current.map(item => item.id === goal.id && item.periodStart === goal.periodStart
+      ? { ...item, completedCount: data.completedCount } : item));
+    const achievement = data.achieved === true;
+    setActivity(delta === 1 ? { id: goal.id, count: data.completedCount, achievement } : undefined);
+    setNotice(achievement ? `${goal.title} · 本期目标已达成` : `${goal.title} · 已${delta === 1 ? "记录" : "撤销"}一次`);
     onChanged();
+    if (history?.id === goal.id) {
+      setHistory(null);
+      await showHistory(goal.id);
+    }
+  }
+
+  async function showHistory(id: string) {
+    const data = await read(await fetch(base + "/" + id + "/history", { cache: "no-store" }));
+    setHistory({ id, rows: data.history });
   }
 
   if (!online) return null;
@@ -100,18 +100,21 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
         {taxonomy.categories.filter(category => !category.isInbox && category.id === goal.categoryId).map(category => <small key={category.id}>{category.name}</small>)}
         {taxonomy.tags.filter(tag => goal.tagIds?.includes(tag.id)).map(tag => <small key={tag.id}>{tag.name}</small>)}
       </div>
-      {todayView ? <>
-        <GoalEnergy goal={goal} animate={activity?.id === goal.id && activity.count === goal.completedCount}/>
-        {goal.completedCount >= goal.targetCount && <span className="today-achievement"
-          data-celebrated={activity?.id === goal.id && activity.achievement}>
-          <Sparkles size={16} aria-hidden="true"/> 已达标{goal.completedCount > goal.targetCount && ` · 超额 ${goal.completedCount - goal.targetCount} 次`}
-        </span>}
-      </> : <progress aria-label="目标进度" style={{ width: "100%" }} max={goal.targetCount} value={Math.min(goal.targetCount, goal.completedCount)}/>}
+      <GoalEnergy goal={goal} animate={activity?.id === goal.id && activity.count === goal.completedCount}/>
+      {goal.completedCount >= goal.targetCount && <span className="today-achievement"
+        data-celebrated={activity?.id === goal.id && activity.achievement}>
+        <Sparkles size={16} aria-hidden="true"/> 已达标{goal.completedCount > goal.targetCount && ` · 超额 ${goal.completedCount - goal.targetCount} 次`}
+      </span>}
       <div className="project-actions">
         <button className="primary-button" disabled={busy || !goal.canRecord} onClick={() => void run(() => progress(goal, 1))}>完成一次</button>
         <button className="text-button" disabled={busy || !goal.canRecord || goal.completedCount === 0}
           onClick={() => void run(() => progress(goal, -1))}>撤销一次</button>
+        <button className="text-button" disabled={busy} aria-expanded={history?.id === goal.id} onClick={() => {
+          if (history?.id === goal.id) setHistory(null);
+          else void run(() => showHistory(goal.id));
+        }}>历史记录</button>
       </div>
+      {history?.id === goal.id && <GoalHistory rows={history.rows}/>}
       <details><summary>目标设置</summary>
         <div className="project-actions">
           <button className="text-button" disabled={busy} onClick={() => void run(async () => {
@@ -124,27 +127,36 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
             await load();
           })}>{goal.paused ? "恢复目标" : "暂停目标"}</button>
           <button className="text-button" disabled={busy} onClick={() => {
-            if (history?.id === goal.id) setHistory(null);
-            else void run(async () => {
-              const data = await read(await fetch(base + "/" + goal.id + "/history"));
-              setHistory({ id: goal.id, rows: data.history });
-            });
-          }}>历史记录</button>
-          <button className="text-button" disabled={busy} onClick={() => {
             if (window.confirm("删除此目标？已有完成记录将保留。")) void run(async () => {
               await read(await fetch(base + "/" + goal.id, { method: "DELETE" }));
+              setPastGoals(null);
+              setHistory(null);
               onChanged();
               await load();
             });
           }}>删除目标</button>
         </div>
-        {history?.id === goal.id && <div>
-          {history.rows.map(row => <p key={row.periodStart}>{row.periodStart}
-            {row.cycle && " · " + cycles[row.cycle]} · {row.completedCount}{row.targetCount !== null && "/" + row.targetCount} 次</p>)}
-          {!history.rows.length && <p>暂无记录</p>}
-        </div>}
       </details>
     </div>)}
+    {!todayView && <>
+      <button className="text-button" disabled={busy} aria-expanded={pastGoals !== null} onClick={() => {
+        if (pastGoals !== null) {
+          setPastGoals(null);
+          setHistory(null);
+        } else void run(async () => {
+          const data = await read(await fetch(base + "/past", { cache: "no-store" }));
+          setPastGoals(data.goals);
+        });
+      }}>已结束和已删除的目标</button>
+      {pastGoals?.length === 0 && <p className="muted">暂无历史目标。</p>}
+      {pastGoals?.map(goal => <div className="flexible-card" key={goal.id}>
+        <button className="text-button" disabled={busy} aria-expanded={history?.id === goal.id} onClick={() => {
+          if (history?.id === goal.id) setHistory(null);
+          else void run(() => showHistory(goal.id));
+        }}>{goal.title}</button>
+        {history?.id === goal.id && <GoalHistory rows={history.rows}/>}
+      </div>)}
+    </>}
     {editing && <GoalEditor goal={editing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
       onClose={() => setEditing(null)} onSave={async body => {
         const data = await patch(editing.id, body);
@@ -156,15 +168,20 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
   </section>;
 }
 
+function GoalHistory({ rows }: { rows: History[] }) {
+  return <ul className="goal-history" aria-label="周期历史">
+    {rows.map(row => <li key={row.periodStart}><time dateTime={row.periodStart}>{row.periodStart}</time>
+      {row.cycle && " · " + cycles[row.cycle]} · {row.completedCount}{row.targetCount !== null && "/" + row.targetCount} 次</li>)}
+    {!rows.length && <li>暂无记录</li>}
+  </ul>;
+}
+
 function GoalEnergy({ goal, animate }: { goal: Goal; animate: boolean }) {
-  const cells = Math.min(12, goal.targetCount);
-  const filled = Math.min(goal.completedCount, goal.targetCount) / goal.targetCount * cells;
+  const filled = Math.min(goal.completedCount, goal.targetCount);
+  if (goal.targetCount > 10) return <progress className="goal-progress" aria-label="目标进度" max={goal.targetCount} value={filled}/>;
   return <div className="today-energy" aria-hidden="true">
-    {Array.from({ length: cells }, (_, index) => {
-      const fill = Math.max(0, Math.min(1, filled - index));
-      return <span key={index} data-lit={animate && index === Math.ceil(filled) - 1}
-        style={{ "--energy-fill": `${fill * 100}%` } as React.CSSProperties}/>;
-    })}
+    {Array.from({ length: goal.targetCount }, (_, index) =>
+      <span key={index} data-filled={index < filled} data-lit={animate && goal.completedCount === index + 1}/>)}
   </div>;
 }
 

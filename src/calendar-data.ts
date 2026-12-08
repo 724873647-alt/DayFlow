@@ -40,7 +40,7 @@ export function navigateCalendar(anchor: string, mode: CalendarPeriod, direction
   return localDay(date);
 }
 
-export function calendarDate(task: Task, view: CalendarView): string | null {
+export function calendarDate<T extends Pick<Task, "plannedDate" | "completed" | "completedAt">>(task: T, view: CalendarView): string | null {
   if (view === "plan") return task.plannedDate ?? null;
   if (!task.completed || !task.completedAt) return null;
   const date = new Date(task.completedAt);

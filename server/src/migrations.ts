@@ -272,4 +272,25 @@ $$;
 CREATE TRIGGER task_completion_history_trigger AFTER INSERT OR UPDATE OF completed,completed_at,actual_minutes ON tasks
  FOR EACH ROW EXECUTE FUNCTION record_task_completion_history();
 ` },
+  { version: 11, name: "project_and_goal_achievements", sql: `
+ALTER TABLE personal_projects ADD COLUMN completion_celebrated boolean NOT NULL DEFAULT false;
+UPDATE personal_projects SET completion_celebrated=true WHERE status='completed';
+ALTER TABLE flexible_goal_progress DROP CONSTRAINT flexible_goal_progress_completed_count_check,
+ ALTER COLUMN completed_count TYPE bigint,
+ ADD CONSTRAINT flexible_goal_progress_completed_count_check CHECK (completed_count >= 0),
+ ADD COLUMN achieved boolean NOT NULL DEFAULT false;
+WITH event_totals AS (
+ SELECT goal_id,period_start,
+  sum(delta) OVER (PARTITION BY goal_id,period_start ORDER BY recorded_at,request_id
+    ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS subsequent_change
+ FROM flexible_goal_events
+)
+UPDATE flexible_goal_progress p SET achieved=true
+ FROM flexible_goal_versions v
+ WHERE v.goal_id=p.goal_id AND v.effective_date=p.version_date
+ AND (p.completed_count>=v.target_count OR EXISTS (
+  SELECT 1 FROM event_totals e WHERE e.goal_id=p.goal_id AND e.period_start=p.period_start
+   AND p.completed_count-COALESCE(e.subsequent_change,0)>=v.target_count
+ ));
+` },
 ];
