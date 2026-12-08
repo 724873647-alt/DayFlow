@@ -4,6 +4,7 @@ import { WorkspaceDialog } from "./WorkspaceNavigation";
 import type { Task } from "./App";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { projectJourney, type JourneyTask } from "./project-journey";
+import { playActionSound } from "./device-feedback";
 
 const statuses = { active: "进行中", paused: "已暂停", completed: "已完成" };
 type Status = keyof typeof statuses;
@@ -289,6 +290,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
             onClick={() => void run(async () => {
               if (decision.kind === "complete") {
                 const result = await mutate(projectPath, "PATCH", { status: "completed", completeTasks: include, requestId: decision.requestId }, include);
+                if (result.completed === true) playActionSound();
                 setFeedback({
                   text: "项目已完成",
                   celebration: result.celebrate === true,

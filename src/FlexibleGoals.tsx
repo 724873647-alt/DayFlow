@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
+import { playActionSound } from "./device-feedback";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 
@@ -72,6 +73,7 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     setGoals(current => current.map(item => item.id === goal.id && item.periodStart === goal.periodStart
       ? { ...item, completedCount: data.completedCount } : item));
     const achievement = data.achieved === true;
+    if (delta === 1) playActionSound();
     setActivity(delta === 1 ? { id: goal.id, count: data.completedCount, achievement } : undefined);
     setNotice(achievement ? `${goal.title} · 本期目标已达成` : `${goal.title} · 已${delta === 1 ? "记录" : "撤销"}一次`);
     onChanged();

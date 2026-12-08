@@ -5,6 +5,8 @@ import { selectTasks } from "./task-list";
 import { FlexibleGoals } from "./FlexibleGoals";
 import { TodayWorkspace } from "./TodayWorkspace";
 import { ProjectsView } from "./ProjectsView";
+import { MoreWorkspace } from "./MoreWorkspace";
+import { playActionSound, useDevicePreferences } from "./device-feedback";
 import { CategoryOptions, ClassificationFields, TaxonomyManager, createTag, emptyTaxonomy, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { LogoutButton } from "./AuthGate";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -26,10 +28,7 @@ function validMinutes(v:number|null|undefined){return v==null||(Number.isInteger
 export default function App(){
  const [tab,navigate]=useWorkspacePage();
  const [collapsed,setCollapsed]=useState(()=>readDevicePreference("sidebar-collapsed")==="true");
- const [theme,setTheme]=useState(()=>{
-  const saved=readDevicePreference("theme");
-  return saved==="light"||saved==="dark"?saved:"system";
- });
+ const device=useDevicePreferences();
  const main=useRef<HTMLElement>(null);
  const lastTab=useRef(tab);
  const todayScroll=useRef(0);
@@ -43,12 +42,6 @@ export default function App(){
   if(tab==="today"&&next!==tab)todayScroll.current=window.scrollY;
   navigate(next);
  }
- function selectTheme(next:string){
-  setTheme(next);
-  writeDevicePreference("theme",next);
-  if(next==="system")delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme=next;
- }
  function toggleSidebar(){
   setCollapsed(!collapsed);
   writeDevicePreference("sidebar-collapsed",String(!collapsed));
@@ -57,6 +50,8 @@ export default function App(){
  const taskWrites=useRef({pending:0,version:0});
  const [todayGoalRevision,setTodayGoalRevision]=useState(0);
  const [online,setOnline]=useState(false);
+ const [syncStatus,setSyncStatus]=useState("");
+ const syncInFlight=useRef(false);
  const [draft,setDraft]=useState("");
  const [priority,setPriority]=useState<Task["priority"]>("medium");
  const [showAdd,setShowAdd]=useState(false);
@@ -133,6 +128,24 @@ export default function App(){
   if(!response.ok)throw Error("读取任务失败");
   setTasks((await response.json()).tasks);
  }
+ async function retrySync(){
+  if(syncInFlight.current)return;
+  syncInFlight.current=true;
+  const version=taskWrites.current.version;
+  setSyncStatus("正在同步…");
+  try {
+   const response=await fetch(API+"/tasks",{cache:"no-store"});
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(version===taskWrites.current.version&&!taskWrites.current.pending)setTasks(data.tasks);
+   if(online)void loadTaxonomy();
+   setOnline(true);
+   setGoalVersion(value=>value+1);
+   setSyncStatus("连接正常，已同步。");
+  } catch {
+   setSyncStatus("同步失败，请检查连接后重试。");
+  } finally {syncInFlight.current=false;}
+ }
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState("");
  const [aiText,setAiText]=useState("");
@@ -154,16 +167,13 @@ export default function App(){
     if(!response.ok)throw Error();
     const data=await response.json();
     if(active&&version===taskWrites.current.version){setTasks(data.tasks);setGoalVersion(v=>v+1);}
-   }catch{if(active)setNotice("同步失败，请稍后刷新");}
+   }catch{if(active){setNotice("同步失败，请稍后刷新");setSyncStatus("同步失败，请重试。");}}
    finally{pending=false;}
   }
   window.addEventListener("focus",refresh);
   document.addEventListener("visibilitychange",refresh);
   return ()=>{active=false;window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
  },[online]);
- const done=tasks.filter(t=>t.completed).length;
- const pending=tasks.filter(t=>!t.completed);
- const progress=tasks.length?Math.round(done/tasks.length*100):0;
  const [taskScope,setTaskScope]=useState<"all"|"today"|"unscheduled">("all");
  const [todayForTasks,setTodayForTasks]=useState(()=>localDay(new Date()));
  useEffect(()=>{
@@ -192,6 +202,7 @@ export default function App(){
    if(!response.ok)throw Error(data.error||"保存失败");
    const updated:Task=data.task;
    setTasks(old=>old.map(task=>task.id===updated.id?updated:task));
+   if(payload.status==="done"&&updated.completed)playActionSound();
    return updated;
   } finally {
    taskWrites.current.pending--;
@@ -354,25 +365,21 @@ export default function App(){
     {online&&<CurrentGoals key={goalVersion} {...goalsProps} date={todayForTasks}
      onChanged={()=>setTodayGoalRevision(v=>v+1)}/>}
    </>}
-   {tab==="more"&&<section>
-    <h1>更多</h1>
-    <div className="workspace-preferences">
-     <label htmlFor="device-theme">外观主题</label>
-     <select id="device-theme" value={theme} onChange={event=>selectTheme(event.target.value)}>
-      <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
-     </select>
-    </div>
-    <div className="workspace-actions">
-     <button className="text-button" onClick={()=>openSmart()}>个人秘书</button>
-     <button className="text-button" onClick={()=>setShowCreateMenu(true)}>新建选项</button>
-     <button className="text-button" onClick={()=>setShowHelp(true)}>键盘快捷键</button>
-    </div>
-    <p className="sync-status"><span aria-hidden="true" className={online?"status-dot":"status-dot offline"}/>{online?"已连接数据库":"演示模式 · API 未连接"}</p>
-    <details><summary>时间设置</summary><CapacitySettings/></details>
-    {online&&<details className="settings-taxonomy"><summary>分类与标签管理</summary>{taxonomyError&&<p role="alert">{taxonomyError} <button className="text-button" onClick={()=>void loadTaxonomy()}>重试</button></p>}{taxonomy.categories.length>0&&<TaxonomyManager api={API} taxonomy={taxonomy} onChange={setTaxonomy}/>}</details>}
-    {online&&<DeletedTasks onRestore={t=>setTasks(old=>[t,...old.filter(x=>x.id!==t.id)])}/>}
-    <LogoutButton/>
-   </section>}
+   {tab==="more"&&<MoreWorkspace api={API} online={online} device={device} onSecretary={()=>openSmart()}
+    onCreate={()=>setShowCreateMenu(true)} onHelp={()=>setShowHelp(true)} account={<LogoutButton/>}
+    onRelated={kind=>setTab(kind==="task"?"tasks":"goals")} onSync={retrySync} syncStatus={syncStatus}
+    capacity={<CapacitySettings/>}
+    trash={<DeletedTasks onRestore={t=>setTasks(old=>[t,...old.filter(x=>x.id!==t.id)])}/>}
+    taxonomy={<>
+     {taxonomyError&&<p role="alert">{taxonomyError} <button className="text-button" onClick={()=>void loadTaxonomy()}>重试</button></p>}
+     {taxonomy.categories.length>0&&<TaxonomyManager api={API} taxonomy={taxonomy} onChange={value=>{
+      setTaxonomy(value);
+      void reloadTasks().catch(()=>setNotice("任务列表同步失败，请在数据与同步中重试。"));
+     }} onRelated={(kind,id)=>{
+      setQuery("");setTaskScope("all");setTaskStatus("all");
+      setCategoryFilter(kind==="categories"?id:"");setTagFilter(kind==="tags"?id:"");setTab("tasks");
+     }}/>}
+    </>}/>}
    {tab==="tasks"&&<section className="tasks-workspace"><div className="page-heading">
     <h1 ref={taskPageHeading} tabIndex={-1}>任务清单</h1></div><div className="toolbar"><div className="search-box"><Search size={17}/><input ref={searchInput} id="task-search" aria-label="搜索任务" placeholder="搜索任务..." value={query} onChange={e=>setQuery(e.target.value)}/></div><span className="muted">{matchingTasks.length} 项任务</span></div>
    {online&&<details className="task-filter-panel"><summary>筛选任务{(categoryFilter||tagFilter)?"（已启用）":""}</summary><div className="taxonomy-filters">
@@ -422,7 +429,6 @@ export default function App(){
       undo:()=>moveTask(updated,taskSchedule.plannedDate??null)});
     }}/>}
    </section>}
-   {tab==="more"&&<details><summary>任务总结</summary><div className="summary-card"><div><span>任务完成率</span><h2>{progress}%</h2><p>已完成 {done} 项任务，共有 {tasks.length} 项任务记录。</p></div><div className="summary-bar"><span style={{width:progress+"%"}}/></div></div><div className="insight-grid"><div className="mini-card"><span>已完成</span><b>{done}<small> 项</small></b></div><div className="mini-card"><span>待处理</span><b>{pending.length}<small> 项</small></b></div><div className="mini-card"><span>总任务</span><b>{tasks.length}<small> 项</small></b></div></div><div className="reflection"><Sparkles size={18}/><div><b>给今天的自己一句话</b><p>完成比完美更重要。为已经付出的努力点个赞。</p></div></div></details>}
   </div></main>
   <QuickCreate manual={openManual} smart={()=>openSmart(true)} menu={()=>setShowCreateMenu(true)}/>
   {showHelp&&<WorkspaceDialog label="键盘快捷键" variant="modal" onClose={()=>setShowHelp(false)}>
@@ -504,8 +510,8 @@ function DeletedTasks({onRestore}:{onRestore:(task:Task)=>void}){
   }catch{setError("恢复失败，请刷新列表后重试。");}
   finally{setBusy(false);}
  }
- return <details onToggle={e=>{if(e.currentTarget.open&&!busy)void load();}}>
-  <summary>已删除任务</summary>
+ useEffect(()=>{void load();},[]);
+ return <>
   <button className="text-button" disabled={busy} onClick={load}>刷新</button>
   {busy&&<p role="status">正在处理…</p>}
   {error&&<p role="alert">{error}</p>}
@@ -514,7 +520,7 @@ function DeletedTasks({onRestore}:{onRestore:(task:Task)=>void}){
    <span className="task-info">{t.title}</span>
    {t.deletedWithProject?<small>随项目恢复</small>:<button className="text-button" disabled={busy} onClick={()=>restore(t.id)}>恢复</button>}
   </div>)}
- </details>;
+ </>;
 }
 
 function Empty({text}:{text:string}){return <div className="empty-inline"><Check size={18}/>{text}</div>}

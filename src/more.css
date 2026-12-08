@@ -1,0 +1,53 @@
+.more-workspace {
+  max-width: 760px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.more-workspace h1 { margin: 0; }
+.more-workspace > p { margin: 0 0 24px; font-size: .875rem; }
+.more-group { margin-block: 20px; }
+.more-group h2 { margin: 0 0 8px; }
+.more-workspace .more-group > details,
+.more-entry {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--df-divider);
+  border-radius: var(--df-radius-control);
+  background: var(--df-surface);
+  color: var(--df-text);
+  text-align: start;
+}
+.more-entry, .more-group > details > summary {
+  min-height: var(--df-touch-target);
+  align-content: center;
+  cursor: pointer;
+  font-weight: 650;
+}
+.more-workspace .more-group > :is(details + details, .more-entry + details) { margin-top: 4px; }
+.more-entry:hover, .more-group > details > summary:hover { color: var(--df-accent); }
+.more-detail { padding-block: 0 var(--df-space-2); }
+.more-detail p { margin-block: 6px 10px; }
+.more-detail .muted { font-size: .8125rem; }
+.more-detail fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.more-detail legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.more-detail :is(button, input:not([type=checkbox]), select) { min-height: var(--df-touch-target); max-width: 100%; }
+.more-detail .primary-button { white-space: normal; }
+.more-field, .more-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: var(--df-touch-target);
+}
+.more-field { justify-content: space-between; margin-bottom: 4px; }
+.more-check { cursor: pointer; }
+.more-detail .sync-status { padding: 0; font-size: .875rem; }
+.growth-footprints { list-style: none; padding: 0; margin: 0 0 8px; }
+.growth-footprints li {
+  display: grid;
+  padding-block: var(--df-space-2);
+  border-top: 1px solid var(--df-divider);
+}
+.growth-footprints :is(span, small) { color: var(--df-muted); }

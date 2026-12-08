@@ -85,7 +85,7 @@
   background: var(--df-primary);
   color: var(--df-on-primary);
 }
-.app-shell .icon-button, .workspace-actions button, .calendar-panel-toggle, .workspace-preferences select {
+.app-shell .icon-button, .workspace-actions button, .calendar-panel-toggle {
   min-width: var(--df-touch-target);
   min-height: var(--df-touch-target);
 }
@@ -94,7 +94,7 @@
 }
 .app-shell .icon-button { color: var(--df-muted); }
 .app-shell :is(.icon-button, .text-button):hover { background: var(--df-accent-soft); }
-.workspace-preferences, .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .today-tasks { padding-inline-start: 1.5rem; }
 .today-tasks button { min-height: var(--df-touch-target); text-align: start; overflow-wrap: anywhere; }
 .calendar-controls { display: grid; gap: var(--df-space-3); }
@@ -227,6 +227,35 @@
   }
 }
 body:has(.app-shell) { min-width: 0; }
+[data-lettering="large"] { font-size: 112.5%; }
+[data-lettering="large"] .app-shell { font-size: .9375rem; }
+[data-lettering="large"] .app-shell :is(.text-button, .primary-button, .sync-status, .muted, .task-card-meta, .modal label, .assistant-message) { font-size: .875rem; }
+[data-lettering="large"] .app-shell :is(.task-card-title, input:not([type=checkbox]), select, textarea) { font-size: 1rem; }
+[data-lettering="large"] .app-shell .workspace-links a { font-size: .75rem; }
+[data-lettering="large"] .app-shell .page-heading h1 { font-size: 1.625rem; }
+[data-density="compact"] .app-shell :is(.today-card, .project-card, .flexible-card) { padding-block: 8px; }
+[data-density="compact"] .app-shell :is(.today-workspace, .project-grid, .task-card-list) { row-gap: 6px; }
+[data-density="compact"] .app-shell .growth-footprints li { padding-block: 4px; }
+[data-motion="minimal"] .app-shell *,
+[data-motion="minimal"] .app-shell *::before,
+[data-motion="minimal"] .app-shell *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+[data-celebration="off"] .app-shell :is(.today-achievement, .project-feedback [data-celebration]) {
+  animation: none;
+  background: transparent;
+}
+[data-celebration="off"] .app-shell :is(.today-achievement, .project-feedback [data-celebration]) > svg { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="enhanced"] .app-shell .today-achievement[data-celebrated="true"] {
+    animation-duration: 950ms;
+  }
+  [data-motion="enhanced"] .app-shell .project-feedback [data-celebration] {
+    animation-duration: 1500ms;
+  }
+}
 .project-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));

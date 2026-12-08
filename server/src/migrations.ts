@@ -293,4 +293,26 @@ UPDATE flexible_goal_progress p SET achieved=true
    AND p.completed_count-COALESCE(e.subsequent_change,0)>=v.target_count
  ));
 ` },
+  { version: 12, name: "workspace_settings_and_project_completion", sql: `
+CREATE TABLE notification_settings (
+ singleton boolean PRIMARY KEY CHECK (singleton),
+ preferences jsonb NOT NULL
+);
+ALTER TABLE personal_projects ADD COLUMN completed_at timestamptz;
+CREATE FUNCTION record_project_completed_at() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.status <> 'completed' THEN
+  NEW.completed_at=NULL;
+ ELSIF TG_OP='INSERT' THEN
+  NEW.completed_at=clock_timestamp();
+ ELSIF OLD.status IS DISTINCT FROM NEW.status THEN
+  NEW.completed_at=clock_timestamp();
+ END IF;
+ RETURN NEW;
+END;
+$$;
+CREATE TRIGGER project_completed_at_trigger BEFORE INSERT OR UPDATE OF status ON personal_projects
+ FOR EACH ROW EXECUTE FUNCTION record_project_completed_at();
+CREATE INDEX flexible_goal_events_period_idx ON flexible_goal_events(goal_id,period_start,recorded_at DESC);
+` },
 ];

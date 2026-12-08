@@ -81,8 +81,9 @@ export function ClassificationFields({ taxonomy, value, onChange, onCreateTag }:
   </>;
 }
 
-export function TaxonomyManager({ api, taxonomy, onChange }: {
+export function TaxonomyManager({ api, taxonomy, onChange, onRelated }: {
   api: string; taxonomy: Taxonomy; onChange: (value: Taxonomy) => void;
+  onRelated: (kind: "categories" | "tags", id: string) => void;
 }) {
   const [categoryName, setCategoryName] = useState("");
   const [tagName, setTagName] = useState("");
@@ -120,7 +121,7 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
     }
   }
 
-  function renderItem(kind: "categories" | "tags", item: Category | Tag, fixed = false) {
+  function renderItem(kind: "categories" | "tags", item: Category | Tag) {
     return <div key={item.id} className="taxonomy-item">
       {editing === item.id ? <form onSubmit={event => { event.preventDefault(); void save(kind, { name: rename }, item.id); }}>
         <input aria-label="新名称" value={rename} maxLength={80} required onChange={event => setRename(event.target.value)}/>
@@ -128,14 +129,18 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
         <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(null)}>取消</button>
       </form> : <>
         <span>{item.name || "（空白旧分类）"}{item.archivedAt ? "（已归档）" : ""}</span>
-        {!fixed && <>
           <button className="text-button" disabled={busy} onClick={() => { setEditing(item.id); setRename(item.name); }}>重命名</button>
-        </>}
+          <button className="text-button" disabled={busy} onClick={() => void save(kind, { archived: !item.archivedAt }, item.id)}>
+            {item.archivedAt ? "恢复" : "归档"}
+          </button>
+          <button className="text-button" onClick={() => onRelated(kind, item.id)}>相关任务</button>
       </>}
     </div>;
   }
 
-  const roots = taxonomy.categories.filter(category => !category.parentId && !category.isInbox && !category.archivedAt);
+  const categories = taxonomy.categories.filter(category => !category.isInbox);
+  const archivedCategories = categories.filter(category => category.archivedAt);
+  const archivedTags = taxonomy.tags.filter(tag => tag.archivedAt);
   return <section className="taxonomy-manager">
     {error && <p role="alert">{error}</p>}
     <h3>分类</h3>
@@ -143,12 +148,18 @@ export function TaxonomyManager({ api, taxonomy, onChange }: {
       <input aria-label="新分类名称" value={categoryName} maxLength={80} required onChange={event => setCategoryName(event.target.value)}/>
       <button className="primary-button" disabled={busy || !categoryName.trim()}>新建分类</button>
     </form>
-    {roots.map(root => renderItem("categories", root))}
+    {categories.filter(category => !category.archivedAt).map(category => renderItem("categories", category))}
     <h3>标签</h3>
     <form onSubmit={event => { event.preventDefault(); void save("tags", { name: tagName }); }}>
       <input aria-label="新标签名称" value={tagName} maxLength={80} required onChange={event => setTagName(event.target.value)}/>
       <button className="primary-button" disabled={busy || !tagName.trim()}>新建标签</button>
     </form>
     {taxonomy.tags.filter(tag => !tag.archivedAt).map(tag => renderItem("tags", tag))}
+    {(archivedCategories.length > 0 || archivedTags.length > 0) && <details>
+      <summary>已归档的分类与标签</summary>
+      <p className="muted">历史任务、目标和项目保留原有归属。</p>
+      {archivedCategories.map(category => renderItem("categories", category))}
+      {archivedTags.map(tag => renderItem("tags", tag))}
+    </details>}
   </section>;
 }
