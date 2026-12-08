@@ -97,6 +97,13 @@
 .workspace-preferences, .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .today-tasks { padding-inline-start: 1.5rem; }
 .today-tasks button { min-height: var(--df-touch-target); text-align: start; overflow-wrap: anywhere; }
+.calendar-controls { display: grid; gap: var(--df-space-3); }
+.calendar-controls-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--df-space-2);
+}
 .calendar-main, .calendar-date-panel { min-width: 0; }
 .calendar-panel-toggle { display: none; }
 .calendar-date-panel { overflow-wrap: anywhere; }
