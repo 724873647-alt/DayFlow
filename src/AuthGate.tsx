@@ -12,7 +12,7 @@ export default function AuthGate(){
  async function login(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,remember})});const data=await r.json();if(!r.ok){setError(data.error||"登录失败");return;}setPassword("");await check();}catch{setError("连接失败，请重试");}finally{setBusy(false);}}
  if(state==="ready")return <App/>;
  return (
-  <main className="auth-page df-theme">
+  <main className="auth-page">
    <section className="auth-card">
     <h1>DayFlow</h1>
     <p>轻松规划，有序生活</p>

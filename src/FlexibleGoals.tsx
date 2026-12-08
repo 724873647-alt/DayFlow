@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { WorkspaceDialog } from "./WorkspaceNavigation";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 
 const cycles = { day: "每日", week: "每周", month: "每月" };
@@ -139,8 +140,9 @@ function GoalEditor({ goal, taxonomy, tagPending, onCreateTag, onClose, onSave }
   const [draft, setDraft] = useState(goal);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  return <div className="modal-backdrop">
-    <form className="modal taxonomy-modal project-editor" role="dialog" aria-modal="true" aria-label="编辑灵活目标"
+  return <WorkspaceDialog variant="modal taxonomy-modal project-editor" label="编辑灵活目标"
+    onClose={() => { if (!busy && !tagPending) onClose(); }}>
+    <form
       onSubmit={async event => {
         event.preventDefault();
         if (busy || tagPending || !draft.title.trim()) return;
@@ -157,7 +159,7 @@ function GoalEditor({ goal, taxonomy, tagPending, onCreateTag, onClose, onSave }
         finally { setBusy(false); }
       }}>
       <h2>编辑灵活目标</h2>
-      <label>目标名称<input required maxLength={240} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
+      <label>目标名称<input data-initial-focus required maxLength={240} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
       <label>周期<select aria-label="周期" value={draft.cycle} onChange={event => setDraft({ ...draft, cycle: event.target.value as Cycle })}>
         {Object.entries(cycles).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </select></label>
@@ -177,5 +179,5 @@ function GoalEditor({ goal, taxonomy, tagPending, onCreateTag, onClose, onSave }
         <button type="button" className="text-button" disabled={busy} onClick={onClose}>取消</button>
       </div>
     </form>
-  </div>;
+  </WorkspaceDialog>;
 }

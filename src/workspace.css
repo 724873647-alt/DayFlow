@@ -1,0 +1,221 @@
+:root.df-theme {
+  background: var(--df-bg);
+  color: var(--df-text);
+  --card: var(--df-surface);
+  --accent: var(--df-accent);
+  --line: var(--df-divider);
+  --muted: var(--df-muted);
+}
+
+.app-shell {
+  --nav-height: 64px;
+  --sidebar-width: 64px;
+  --gutter: 16px;
+  min-height: 100dvh;
+  max-width: 1600px;
+  margin-inline: auto;
+}
+.workspace-main { min-width: 0; }
+.workspace-main:focus { outline: none; }
+.workspace-main .topbar {
+  height: auto;
+  min-height: 64px;
+  padding: env(safe-area-inset-top) max(var(--gutter), env(safe-area-inset-right)) 0
+    max(var(--gutter), env(safe-area-inset-left));
+  background: var(--df-surface);
+  border-color: var(--df-divider);
+}
+.workspace-main .content {
+  max-width: none;
+  padding: 24px max(var(--gutter), env(safe-area-inset-right)) 32px max(var(--gutter), env(safe-area-inset-left));
+}
+.app-shell .mobile-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.app-shell .breadcrumb { display: none; }
+.workspace-sidebar .brand, .workspace-sidebar .sidebar-toggle { display: none; }
+.workspace-links {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  min-height: calc(var(--nav-height) + env(safe-area-inset-bottom));
+  padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  border-top: 1px solid var(--df-divider);
+  background: var(--df-surface);
+}
+.workspace-links a {
+  display: flex;
+  min-height: var(--df-touch-target);
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: var(--df-radius-control);
+  color: var(--df-muted);
+  font-size: 12px;
+  text-decoration: none;
+}
+.workspace-links a:hover, .workspace-links a[aria-current="page"] {
+  background: var(--df-accent-soft);
+  color: var(--df-accent);
+}
+.workspace-links a[aria-current="page"] { font-weight: 700; }
+.workspace-links a:focus-visible { outline-offset: -3px; }
+.skip-link { position: fixed; inset: 8px auto auto 8px; z-index: 8; transform: translateY(-150%); }
+.skip-link:focus { transform: none; background: var(--df-surface); color: var(--df-accent); padding: 12px; }
+.quick-create {
+  position: fixed;
+  z-index: 6;
+  inset: auto max(20px, env(safe-area-inset-right)) calc(var(--nav-height) + 12px + env(safe-area-inset-bottom)) auto;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 0;
+  border-radius: var(--df-radius-card);
+  background: var(--df-primary);
+  color: var(--df-on-primary);
+  box-shadow: 0 5px 18px color-mix(in srgb, var(--df-primary) 38%, transparent);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.quick-create:hover, .app-shell .primary-button:hover { background: var(--df-primary-hover); }
+.app-shell .brand-mark, .app-shell .primary-button, .app-shell .assistant-input button, .app-shell .auth-logout button {
+  background: var(--df-primary);
+  color: var(--df-on-primary);
+}
+.app-shell .icon-button, .workspace-actions button, .calendar-panel-toggle, .workspace-preferences select {
+  min-width: var(--df-touch-target);
+  min-height: var(--df-touch-target);
+}
+.app-shell :is(a, button, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--df-accent);
+}
+.app-shell .icon-button { color: var(--df-muted); }
+.app-shell :is(.icon-button, .text-button):hover { background: var(--df-accent-soft); }
+.workspace-preferences, .workspace-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.today-tasks { padding-inline-start: 1.5rem; }
+.today-tasks button { min-height: var(--df-touch-target); text-align: start; overflow-wrap: anywhere; }
+.calendar-main, .calendar-date-panel { min-width: 0; }
+.calendar-panel-toggle { display: none; }
+.calendar-date-panel { overflow-wrap: anywhere; }
+.app-shell .workspace-dialog:not([open]) { display: none; }
+.workspace-dialog {
+  color: var(--df-text);
+  background: var(--df-surface);
+  border: 1px solid var(--df-divider);
+  margin: auto;
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}
+.workspace-dialog::backdrop { background: #16152680; }
+.workspace-dialog.assistant-panel {
+  position: fixed;
+  inset: auto max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) auto;
+  margin: 0;
+  max-height: calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 0;
+}
+.app-shell :is(.task-list,.mini-card,.summary-card,.day-detail,.flexible-card,.project-card,.project-task,.taxonomy-manager,
+  .search-box,.calendar-day,.content details,.modal,.assistant-panel) {
+  background: var(--df-surface);
+  border-color: var(--df-divider);
+}
+.app-shell :is(.task-info,.modal,.assistant-body,.content) :is(label, summary, small) { color: var(--df-muted); }
+.app-shell :is(.task-info > .text-button, .calendar-day, .priority-options button) { color: var(--df-text); }
+.app-shell :is(.priority, .task-category, .check-button, .delete-button, .assistant-head small, .assistant-note) { color: var(--df-muted); }
+.app-shell .task-list .priority.high { color: var(--df-danger); }
+.app-shell :is(.task-row, .assistant-head, .assistant-input) { border-color: var(--df-divider); }
+.app-shell :is(input:not([type=checkbox]), select, textarea) {
+  max-width: 100%;
+  color: var(--df-text);
+  background: var(--df-surface);
+  border-color: var(--df-control-border);
+}
+.app-shell .modal form > input {
+  width: 100%;
+  min-height: var(--df-touch-target);
+  padding: 8px 11px;
+  border: 1px solid var(--df-control-border);
+  border-radius: var(--df-radius-control);
+}
+.app-shell :is(.calendar-day[aria-pressed=true], .calendar-nav-button, .priority-options button,
+  .assistant-message, .assistant-avatar, .notice, .reflection, .task-row-actions[open]>summary) {
+  background: var(--df-accent-soft);
+  color: var(--df-accent);
+  border-color: var(--df-divider);
+}
+.app-shell :is(.calendar-nav-button:hover:not(:disabled), .priority-options button.chosen) {
+  border-color: var(--df-accent);
+}
+.app-shell .calendar-day.is-today { box-shadow: inset 0 0 0 1px var(--df-accent); }
+.app-shell .calendar-day.is-today strong { color: var(--df-accent); }
+.app-shell .calendar-task { background: var(--df-bg); }
+.app-shell :is(.goal-taxonomy, .completed .task-info > .text-button) { color: var(--df-muted); }
+.app-shell :is(.calendar-task, .calendar-count, .summary-card p, .summary-card span, .mini-card span, .mini-card small, .reflection p, .reflection b) {
+  color: var(--df-muted);
+}
+.app-shell .summary-bar > span { background: var(--df-primary); }
+
+@media (width < 768px) {
+  html { scroll-padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
+  .workspace-main { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
+  .workspace-dialog.modal { inset: auto 0 0; width: 100%; max-width: 100%; border-radius: 16px 16px 0 0;
+    padding: 18px max(18px, env(safe-area-inset-right)) calc(18px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left)); }
+  .app-shell .workspace-dialog.assistant-panel {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 16px 16px 0 0;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .app-shell .assistant-input { flex-wrap: wrap; }
+  .app-shell .assistant-input input { flex-basis: 100%; }
+  .app-shell :is(.modal input, .assistant-input input) { font-size: 16px; }
+}
+
+@media (min-width: 768px) {
+  .app-shell { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); --gutter: 28px; }
+  .app-shell .mobile-brand { display: none; }
+  .app-shell .breadcrumb { display: block; font-size: 14px; }
+  .workspace-sidebar {
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 8px;
+    border-right: 1px solid var(--df-divider);
+    background: var(--df-surface);
+  }
+  .workspace-sidebar .brand { display: flex; padding: 4px 0 16px; justify-content: center; }
+  .workspace-sidebar .brand span, .workspace-links a span { display: none; }
+  .workspace-links { position: static; min-height: 0; grid-template-columns: 1fr; gap: 4px; padding: 0; border: 0; }
+  .quick-create { bottom: max(24px, env(safe-area-inset-bottom)); right: max(24px, env(safe-area-inset-right), calc((100vw - 1600px) / 2 + 24px)); }
+  html { scroll-padding-bottom: 96px; }
+  .workspace-main .content { padding-bottom: 96px; }
+}
+
+@media (min-width: 1024px) {
+  .app-shell:not([data-sidebar-collapsed=true]) { --sidebar-width: 216px; }
+  .workspace-sidebar .sidebar-toggle { display: grid; margin-top: auto; align-self: start; }
+  .app-shell:not([data-sidebar-collapsed=true]) .workspace-sidebar :is(.brand, .workspace-links a) { justify-content: start; padding-inline: 12px; }
+  .app-shell:not([data-sidebar-collapsed=true]) .workspace-links a { flex-direction: row; gap: 12px; font-size: 14px; }
+  .app-shell:not([data-sidebar-collapsed=true]) .workspace-sidebar :is(.brand span, .workspace-links a span) { display: inline; }
+}
+
+@media (min-width: 1440px) {
+  .app-shell { --gutter: 40px; }
+  .calendar-layout[data-panel-open=true] { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+  .calendar-layout[data-panel-open=false] .calendar-date-panel { display: none; }
+  .calendar-panel-toggle { display: inline-flex; align-items: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .app-shell *::before, .app-shell *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}

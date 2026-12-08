@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { WorkspaceDialog } from "./WorkspaceNavigation";
 import type { Task } from "./App";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 
@@ -210,8 +211,8 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         <progress aria-label="项目进度" max={Math.max(1, item.total)} value={item.completed}/>
       </div>)}
     </>}
-    {decision && detail && <div className="modal-backdrop">
-      <div className="modal project-editor" role="dialog" aria-modal="true" aria-label={decision.kind === "complete" ? "完成项目" : "删除项目"}>
+    {decision && detail && <WorkspaceDialog variant="modal project-editor" label={decision.kind === "complete" ? "完成项目" : "删除项目"}
+      onClose={() => { if (!busy) setDecision(null); }}>
         <h2>{decision.kind === "complete" ? "完成项目？" : "删除项目？"}</h2>
         <p>{decision.kind === "complete" ? `还有 ${detail.tasks.filter(task => !task.completed).length} 项未完成的子任务。`
           : `项目包含 ${detail.tasks.length} 项子任务。`}</p>
@@ -230,12 +231,11 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
             {decision.kind === "complete" ? include ? "完成项目及全部子任务" : "仅完成项目"
               : include ? "删除项目及全部子任务" : "仅删除项目，保留子任务"}
           </button>)}
-          <button className="text-button" disabled={busy} onClick={() => setDecision(null)}>取消</button>
+          <button className="text-button" data-initial-focus disabled={busy} onClick={() => setDecision(null)}>取消</button>
         </div>
-      </div>
-    </div>}
-    {moving && <div className="modal-backdrop">
-      <div className="modal project-editor" role="dialog" aria-modal="true" aria-label="调整所属项目">
+    </WorkspaceDialog>}
+    {moving && <WorkspaceDialog variant="modal project-editor" label="调整所属项目"
+      onClose={() => { if (!busy) setMoving(null); }}>
         <h2>调整所属项目</h2>
         <label>项目<select aria-label="目标项目" value={destination} onChange={event => setDestination(event.target.value)}>
           <option value="">移出项目</option>
@@ -244,8 +244,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         {error && <p role="alert">{error}</p>}
         <button className="primary-button" disabled={busy} onClick={() => void run(() => changeMembership(moving, destination || null))}>确认</button>
         <button className="text-button" disabled={busy} onClick={() => setMoving(null)}>取消</button>
-      </div>
-    </div>}
+    </WorkspaceDialog>}
     {editor && <ProjectEditor project={editor === "new" ? null : editor} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
       onClose={() => setEditor(null)} onSave={async draft => {
         const body = { ...draft, targetDate: draft.targetDate || null };
@@ -275,8 +274,9 @@ function ProjectEditor({ project, taxonomy, tagPending, onCreateTag, onClose, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const heading = project ? "编辑项目" : "新建项目";
-  return <div className="modal-backdrop">
-    <form className="modal taxonomy-modal project-editor" role="dialog" aria-modal="true" aria-label={heading}
+  return <WorkspaceDialog variant="modal taxonomy-modal project-editor" label={heading}
+    onClose={() => { if (!busy && !tagPending) onClose(); }}>
+    <form
       onSubmit={async event => {
         event.preventDefault();
         if (busy || tagPending || !draft.title.trim()) return;
@@ -286,7 +286,7 @@ function ProjectEditor({ project, taxonomy, tagPending, onCreateTag, onClose, on
         finally { setBusy(false); }
       }}>
       <h2>{heading}</h2>
-      <label>项目名称<input autoFocus required maxLength={240} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
+      <label>项目名称<input data-initial-focus required maxLength={240} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
       <details>
         <summary>项目详情</summary>
         <label>项目目标<textarea maxLength={12000} value={draft.goal} onChange={event => setDraft({ ...draft, goal: event.target.value })}/></label>
@@ -300,5 +300,5 @@ function ProjectEditor({ project, taxonomy, tagPending, onCreateTag, onClose, on
         <button type="button" className="text-button" disabled={busy} onClick={onClose}>取消</button>
       </div>
     </form>
-  </div>;
+  </WorkspaceDialog>;
 }
