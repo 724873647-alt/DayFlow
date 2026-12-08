@@ -1,5 +1,6 @@
 import { localDay } from "./calendar-data";
 import { CalendarWorkspace } from "./CalendarWorkspace";
+import { TaskCard, TaskScheduleDialog } from "./TaskCard";
 import { selectTasks } from "./task-list";
 import { FlexibleGoals } from "./FlexibleGoals";
 import { TodayWorkspace } from "./TodayWorkspace";
@@ -7,13 +8,14 @@ import { ProjectsView } from "./ProjectsView";
 import { CategoryOptions, ClassificationFields, TaxonomyManager, createTag, emptyTaxonomy, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { LogoutButton } from "./AuthGate";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, CheckCircle2, Circle, Command, Mic, Square, PanelLeft, Plus, Search, Send, Sparkles, X } from "lucide-react";
+import { Check, Command, Mic, Square, PanelLeft, Plus, Search, Send, Sparkles, X } from "lucide-react";
 
 import { pages, QuickCreate, readDevicePreference, useWorkspacePage, type Page, WorkspaceDialog, WorkspaceLinks, writeDevicePreference } from "./WorkspaceNavigation";
 
 export type Task = TaskClassification & { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null; actualMinutes?:number|null; completedAt?:string|null; plannedDate?:string|null; inProgress?:boolean; projectId?:string|null; deletedWithProject?:boolean };
 const API = import.meta.env.PROD ? "/api" : (import.meta.env.VITE_API_URL || "http://localhost:3001/api");
 const today = new Date().toISOString().slice(0,10);
+const assistantGreeting = "你好！我是 DayFlow 助手。你可以告诉我想完成什么，我会帮你整理成清晰的下一步。";
 const starter: Task[] = [
  {id:"demo-1",title:"规划本周最重要的三件事",dueDate:today,priority:"high",completed:false,category:"个人",createdAt:new Date().toISOString()},
  {id:"demo-2",title:"留出 30 分钟阅读时间",dueDate:today,priority:"medium",completed:false,category:"成长",createdAt:new Date().toISOString()},
@@ -58,6 +60,7 @@ export default function App(){
  const [draft,setDraft]=useState("");
  const [priority,setPriority]=useState<Task["priority"]>("medium");
  const [showAdd,setShowAdd]=useState(false);
+ const [quickCapture,setQuickCapture]=useState(false);
  const [showCreateMenu,setShowCreateMenu]=useState(false);
  const [projectCreateRequest,setProjectCreateRequest]=useState(0);
  const [kind,setKind]=useState<"normal"|"flexible">("normal"),[cycle,setCycle]=useState("week"),[target,setTarget]=useState("4"),[repeatGoal,setRepeatGoal]=useState(false),[goalVersion,setGoalVersion]=useState(0);
@@ -80,7 +83,8 @@ export default function App(){
   setKind("normal");
   setShowAdd(true);
  }
- function openSmart(){
+ function openSmart(quick = false){
+  setQuickCapture(quick);
   setShowCreateMenu(false);
   setAssistant(true);
  }
@@ -135,7 +139,7 @@ export default function App(){
  const [taskDraft,setTaskDraft]=useState<Pick<Task,"title"|"dueDate"|"priority"|"category"|"estimatedMinutes">|null>(null);
  const [batch,setBatch]=useState<(Pick<Task,"title"|"dueDate"|"priority"|"category"|"estimatedMinutes">&{selected:boolean;dependsOn?:number[];waitDays?:number})[]>([]);
  const [saving,setSaving]=useState(false);
- const [aiReply,setAiReply]=useState("你好！我是 DayFlow 助手。你可以告诉我想完成什么，我会帮你整理成清晰的下一步。");
+ const [aiReply,setAiReply]=useState(assistantGreeting);
  useEffect(()=>{fetch(API+"/tasks").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{setTasks(d.tasks);setOnline(true)}).catch(()=>{setTasks(starter);setOnline(false)})},[]);
  useEffect(()=>{
   if(!online)return;
@@ -193,8 +197,118 @@ export default function App(){
    taskWrites.current.pending--;
   }
  }
- async function addTask(){const title=draft.trim();if(!title||creating||tagPending)return;setCreateError("");const minutes=newMinutes===""?null:Number(newMinutes);if(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>10080)){setNotice("预计耗时须为1至10080分钟");return;}if(kind==="flexible"){if(!online||!Number.isInteger(Number(target))||Number(target)<1||Number(target)>1000)return;setCreating(true);try{const r=await fetch(API+"/flexible-goals",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...newClassification,id:crypto.randomUUID(),title,cycle,targetCount:Number(target),repeat:repeatGoal,estimatedMinutes:minutes,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});if(!r.ok)throw Error();setGoalVersion(v=>v+1);setNewClassification({});setDraft("");setNewMinutes("");setNewPlanned("");setNewDue("");setShowAdd(false);setTab("goals");}catch{setNotice("灵活任务创建失败，请检查后重试");}finally{setCreating(false);}return;}let task:Task={...newClassification,id:crypto.randomUUID(),title,dueDate:newDue||null,plannedDate:newPlanned||null,estimatedMinutes:minutes,priority,completed:false,category:"收件箱",createdAt:new Date().toISOString()};if(online){setCreating(true);try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});const result=await r.json();if(!r.ok)throw Error(result.error||"创建失败，请重试");task=result.task;}catch(error){setCreateError(error instanceof Error?error.message:"创建失败，请重试");return;}finally{setCreating(false);}}setTasks(old=>[task,...old]);setNewClassification({});setDraft("");setNewPlanned("");setNewDue("");setNewMinutes("");setShowAdd(false);}
- async function toggle(id:string){const t=tasks.find(t=>t.id===id);if(!t)return;if(online){try{await patchTask(id,{status:t.completed?"pending":"done"});}catch{setNotice("任务状态保存失败");}}else setTasks(old=>old.map(x=>x.id===id?{...x,completed:!x.completed,inProgress:false}:x));}
+ const [taskStatus,setTaskStatus]=useState<"all"|"pending"|"done">("all");
+ const [taskSchedule,setTaskSchedule]=useState<Task|null>(null);
+ const [taskFeedback,setTaskFeedback]=useState<{task:Task; message:string; undo?:()=>Promise<unknown>}|null>(null);
+ const undoLock=useRef(false);
+ const [undoingTask,setUndoingTask]=useState(false);
+ const taskPageHeading=useRef<HTMLHeadingElement>(null);
+ const taskUndo=useRef<HTMLButtonElement>(null);
+ const matchingTasks=visible.filter(task=>taskStatus==="all"||task.completed===(taskStatus==="done"));
+ const openTasks=matchingTasks.filter(task=>!task.completed);
+ const completedTasks=matchingTasks.filter(task=>task.completed);
+ const undoCurrent=taskFeedback&&tasks.some(task=>task.id===taskFeedback.task.id&&
+  task.completed===taskFeedback.task.completed&&task.inProgress===taskFeedback.task.inProgress&&
+  task.completedAt===taskFeedback.task.completedAt&&(task.plannedDate??null)===(taskFeedback.task.plannedDate??null));
+
+ function moveTask(task:Task,to:string|null){
+  return writeTask(API+"/planning/apply","POST",{
+   manualMove:{id:task.id,from:task.plannedDate??null,to},
+   timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone
+  });
+ }
+
+ async function changeCardStatus(task:Task){
+  const restore=task.inProgress?"active":"pending";
+  const focusWasOnCard=!!document.activeElement?.closest(".task-card");
+  const apply=async (status:string)=>{
+   if(online) return patchTask(task.id,{status});
+   const updated={...task,completed:status==="done",inProgress:status==="active",
+    completedAt:status==="done"?new Date().toISOString():null};
+   setTasks(old=>old.map(item=>item.id===task.id?updated:item));
+   return updated;
+  };
+  const updated=await apply(task.completed?"pending":"done");
+  setTaskFeedback({task:updated,message:task.completed?"已撤销完成":"已完成",
+   undo:task.completed?undefined:()=>apply(restore)});
+  if(focusWasOnCard) requestAnimationFrame(()=>{
+   if(document.activeElement===document.body) (taskUndo.current??taskPageHeading.current)?.focus();
+  });
+ }
+
+ function renderTaskCard(task:Task){
+  const category=taxonomy.categories.find(item=>item.id===task.categoryId)?.name??task.category;
+  const labels=[category==="收件箱"?"":category,...taxonomy.tags.filter(tag=>task.tagIds?.includes(tag.id)).map(tag=>tag.name)].filter(Boolean);
+  return <TaskCard key={task.id} task={task} today={todayForTasks} labels={labels} online={online}
+   onToggle={()=>changeCardStatus(task)} onEdit={()=>setEditing(task)} onSchedule={()=>setTaskSchedule(task)}
+   onDelete={()=>remove(task.id)}/>;
+ }
+
+ async function undoCardAction(){
+  if(undoLock.current||!undoCurrent||!taskFeedback?.undo) return;
+  undoLock.current=true;
+  setUndoingTask(true);
+  try {
+   await taskFeedback.undo();
+   setTaskFeedback(current=>current===taskFeedback?{task:current.task,message:"已撤销"}:current);
+   taskPageHeading.current?.focus();
+  } catch(error) {
+   setNotice(error instanceof Error?error.message:"撤销失败，请重试");
+  } finally {
+   undoLock.current=false;
+   setUndoingTask(false);
+  }
+ }
+ const createLock=useRef(false);
+ async function addTask(){
+  const title=draft.trim();
+  if(!title||createLock.current||tagPending)return;
+  const minutes=newMinutes===""?null:Number(newMinutes);
+  if(!validMinutes(minutes)){
+   setCreateError("预计耗时须为 1 至 10080 分钟。");
+   return;
+  }
+  const targetCount=Number(target);
+  if(kind==="flexible"&&(!online||!Number.isInteger(targetCount)||targetCount<1||targetCount>1000))return;
+  const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const id=crypto.randomUUID();
+  createLock.current=true;
+  setCreating(true);
+  setCreateError("");
+  try {
+   if(kind==="flexible"){
+    const response=await fetch(API+"/flexible-goals",{method:"POST",headers:{"Content-Type":"application/json"},
+     body:JSON.stringify({...newClassification,id,title,cycle,targetCount,repeat:repeatGoal,estimatedMinutes:minutes,timeZone})});
+    if(!response.ok)throw Error("灵活目标创建失败，请检查后重试");
+    setGoalVersion(version=>version+1);
+    setTab("goals");
+   }else{
+    let task:Task={...newClassification,id,title,dueDate:newDue||null,plannedDate:newPlanned||null,
+     estimatedMinutes:minutes,priority,completed:false,category:"收件箱",createdAt:new Date().toISOString()};
+    if(online){
+     const response=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({...task,planningTimeZone:timeZone})});
+     const result=await response.json();
+     if(!response.ok)throw Error(result.error||"创建失败，请重试");
+     task=result.task;
+     void loadTaxonomy();
+    }
+    setTasks(old=>[task,...old]);
+   }
+   setNewClassification({});
+   setDraft("");
+   setNewPlanned("");
+   setNewDue("");
+   setNewMinutes("");
+   setPriority("medium");
+   setShowAdd(false);
+  }catch(error){
+   setCreateError(error instanceof Error?error.message:"创建失败，请重试");
+  }finally{
+   createLock.current=false;
+   setCreating(false);
+  }
+ }
  async function remove(id:string){if(online){try{const r=await fetch(API+"/tasks/"+id,{method:"DELETE"});if(!r.ok)throw Error();}catch{setNotice("删除失败");return;}}setTasks(old=>old.filter(t=>t.id!==id));}
  const [allowSearch,setAllowSearch]=useState(false);
  const [sources,setSources]=useState<{title:string;url:string;retrievedAt:string}[]>([]);
@@ -203,7 +317,7 @@ export default function App(){
  const [conversation,setConversation]=useState<{role:"user"|"assistant";content:string}[]>([]);
  async function ask(){if(!aiText.trim()||busy||saving)return;const message=aiText.trim();const messages=[...conversation,{role:"user" as const,content:message}];if(messages.length>23||messages.reduce((n,m)=>n+m.content.length,0)>36000){setAiReply("本次对话已达到长度上限，请开启新对话。");return;}setTaskDraft(null);setBatch([]);setBusy(true);try{const r=await fetch(API+"/ai/secretary",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages,today:localDay(new Date()),allowSearch})});const d=await r.json();if(!r.ok)throw Error(d.error||"请求失败");const reply=d.reply;setSources(old=>Array.from(new Map([...old,...(Array.isArray(d.sources)?d.sources as typeof old:[])].map(x=>[x.url,x])).values()).slice(-100));setConversation([...messages,{role:"assistant",content:reply}]);setAiReply(reply);if(d.kind==="draft"&&Array.isArray(d.drafts))setBatch(d.drafts.map((t:Pick<Task,"title"|"dueDate"|"priority"|"category"|"estimatedMinutes">)=>({...t,selected:true})));setAiText("");}catch(e){setAiReply(e instanceof Error?e.message:"请求失败，请重试");}finally{setBusy(false);}}
  async function parseTask(){if(!aiText.trim()||busy||saving)return;setBusy(true);setTaskDraft(null);setBatch([]);try{const now=new Date();const localDate=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;const r=await fetch(API+"/ai/task-draft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:aiText,today:localDate})});const d=await r.json();if(!r.ok||!d.draft)throw Error(d.error||"无法解析任务");setTaskDraft(d.draft);setAiReply("请核对或编辑任务草稿，确认后才会保存。");}catch(e){setAiReply(e instanceof Error?e.message:"解析失败，请重试");}finally{setBusy(false)}}
- async function confirmTask(){if(!taskDraft||saving||busy||!online||!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes))return;setSaving(true);const task:Task={...taskDraft,title:taskDraft.title.trim(),category:taskDraft.category.trim(),id:crypto.randomUUID(),completed:false,createdAt:new Date().toISOString()};try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});if(!r.ok)throw Error();const result=await r.json();setTasks(prev=>[result.task,...prev]);void loadTaxonomy();setTaskDraft(null);setAiText("");setAiReply("任务已保存。");setTab("tasks");}catch{setAiReply("未能确认保存成功，请刷新任务列表核对后再试。");setTaskDraft(null);}finally{setSaving(false)}}
+ async function confirmTask(){if(!taskDraft||saving||busy||!online||!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes))return;setSaving(true);const task:Task={...taskDraft,title:taskDraft.title.trim(),category:taskDraft.category.trim(),id:crypto.randomUUID(),completed:false,createdAt:new Date().toISOString()};try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});const result=await r.json();if(!r.ok){setAiReply(result.error||"创建失败，请重试。");return;}setTasks(prev=>[result.task,...prev]);void loadTaxonomy();setTaskDraft(null);setAiText("");setAiReply("任务已保存。");setTab("tasks");}catch{setAiReply("未能确认保存成功，请刷新任务列表核对后再试。");setTaskDraft(null);}finally{setSaving(false)}}
 
  async function breakdown(){if(!aiText.trim()||busy||saving)return;setBusy(true);setTaskDraft(null);setBatch([]);try{const now=new Date();const localDate=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;const r=await fetch(API+"/ai/task-breakdown",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:aiText,today:localDate})});const d=await r.json();if(!r.ok||!Array.isArray(d.drafts)||!d.drafts.length)throw Error(d.error||"拆解失败");setBatch(d.drafts.map((t:Pick<Task,"title"|"dueDate"|"priority"|"category"|"estimatedMinutes">)=>({...t,selected:true})));setAiReply("请编辑并勾选需要保存的任务。");}catch(e){setAiReply(e instanceof Error?e.message:"拆解失败");}finally{setBusy(false)}}
  function editBatch(i:number,patch:Partial<Pick<Task,"title"|"dueDate"|"priority"|"category"|"estimatedMinutes">&{selected:boolean}>){setBatch(prev=>prev.map((t,j)=>i===j?{...t,...patch}:t))}
@@ -234,7 +348,7 @@ export default function App(){
      goals={<CurrentGoals key={`${goalVersion}:${todayGoalRevision}:${todayForTasks}`} {...goalsProps} date={todayForTasks} todayView/>}
      suggestions={<DailyPlan online={online}/>}/>
    </div>
-   {tab==="calendar"&&<CalendarWorkspace api={API} today={todayForTasks} onMove={(task,to)=>writeTask(API+"/planning/apply","POST",{manualMove:{id:task.id,from:task.plannedDate??null,to},timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})} goalVersion={goalVersion} tasks={tasks} online={online} onChange={patchTask} onDelete={remove} onEdit={setEditing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks}/>}
+   {tab==="calendar"&&<CalendarWorkspace api={API} today={todayForTasks} onMove={moveTask} goalVersion={goalVersion} tasks={tasks} online={online} onChange={patchTask} onDelete={remove} onEdit={setEditing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks}/>}
    {tab==="goals"&&<>
     <ProjectsView createRequest={projectCreateRequest} onCreateRequestHandled={()=>setProjectCreateRequest(0)} api={API} online={online} tasks={tasks} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks} onEditTask={setEditing} renderPlan={(id,target)=><ProjectDatePreview key={id+":"+target} id={id} target={target} onReload={reloadTasks}/>}/>
     {online&&<CurrentGoals key={goalVersion} {...goalsProps} date={todayForTasks}
@@ -249,7 +363,7 @@ export default function App(){
      </select>
     </div>
     <div className="workspace-actions">
-     <button className="text-button" onClick={openSmart}>个人秘书</button>
+     <button className="text-button" onClick={()=>openSmart()}>个人秘书</button>
      <button className="text-button" onClick={()=>setShowCreateMenu(true)}>新建选项</button>
      <button className="text-button" onClick={()=>setShowHelp(true)}>键盘快捷键</button>
     </div>
@@ -259,7 +373,8 @@ export default function App(){
     {online&&<DeletedTasks onRestore={t=>setTasks(old=>[t,...old.filter(x=>x.id!==t.id)])}/>}
     <LogoutButton/>
    </section>}
-   {tab==="tasks"&&<><div className="eyebrow">保持清晰，持续前进</div><div className="page-heading"><div><h1>任务清单</h1><p>把想法变成行动，把行动变成习惯。</p></div></div><div className="toolbar"><div className="search-box"><Search size={17}/><input ref={searchInput} id="task-search" aria-label="搜索任务" placeholder="搜索任务..." value={query} onChange={e=>setQuery(e.target.value)}/></div><span className="muted">{visible.length} 项任务</span></div>
+   {tab==="tasks"&&<section className="tasks-workspace"><div className="page-heading">
+    <h1 ref={taskPageHeading} tabIndex={-1}>任务清单</h1></div><div className="toolbar"><div className="search-box"><Search size={17}/><input ref={searchInput} id="task-search" aria-label="搜索任务" placeholder="搜索任务..." value={query} onChange={e=>setQuery(e.target.value)}/></div><span className="muted">{matchingTasks.length} 项任务</span></div>
    {online&&<details className="task-filter-panel"><summary>筛选任务{(categoryFilter||tagFilter)?"（已启用）":""}</summary><div className="taxonomy-filters">
     <select aria-label="按分类筛选" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}>
      <option value="">全部分类</option><CategoryOptions categories={taxonomy.categories} forFilter/>
@@ -271,17 +386,69 @@ export default function App(){
     {(categoryFilter||tagFilter)&&<button className="text-button" onClick={()=>{setCategoryFilter("");setTagFilter("");}}>清除筛选</button>}
    </div></details>}
    {online&&taxonomyError&&<p role="alert">{taxonomyError} <button className="text-button" onClick={()=>void loadTaxonomy()}>重试</button></p>}
-   <div className="toolbar" role="group" aria-label="任务范围">{(["all","today","unscheduled"] as const).map(scope=><button key={scope} aria-pressed={taskScope===scope} className={taskScope===scope?"primary-button":"text-button"} onClick={()=>setTaskScope(scope)}>{scope==="all"?"全部":scope==="today"?"今日":"待安排"}</button>)}</div><div className="task-list card-list"><h3>未完成 · {visible.filter(t=>!t.completed).length}</h3>{visible.filter(t=>!t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={async date=>{await patchTask(t.id,{plannedDate:date});}}/>)}{!visible.some(t=>!t.completed)&&<Empty text="没有符合条件的未完成任务。"/>}</div>{visible.some(t=>t.completed)&&<details className="task-filter-panel" open={query.trim()||categoryFilter||tagFilter?true:undefined}><summary>已完成 · {visible.filter(t=>t.completed).length}</summary><div className="task-list card-list">{visible.filter(t=>t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={async date=>{await patchTask(t.id,{plannedDate:date});}}/>)}</div></details>}</>}
+   <div className="task-scope-controls">
+    <div className="task-scope-buttons" role="group" aria-label="日期范围">
+     {(["all","today","unscheduled"] as const).map(scope=><button key={scope} aria-pressed={taskScope===scope}
+      className="text-button" onClick={()=>setTaskScope(scope)}>{scope==="all"?"不限日期":scope==="today"?"今日":"待安排"}</button>)}
+    </div>
+    <select aria-label="按状态筛选" value={taskStatus} onChange={event=>setTaskStatus(event.target.value as typeof taskStatus)}>
+     <option value="all">全部状态</option><option value="pending">待办</option><option value="done">已完成</option>
+    </select>
+    {(query||categoryFilter||tagFilter||taskScope!=="all"||taskStatus!=="all")&&
+     <button className="text-button" onClick={()=>{
+      setQuery("");setCategoryFilter("");setTagFilter("");setTaskScope("all");setTaskStatus("all");
+      searchInput.current?.focus();
+     }}>重置搜索与筛选</button>}
+   </div>
+   {taskFeedback&&<div className="task-feedback">
+    <span role="status">{taskFeedback.message} · {taskFeedback.task.title}</span>
+    {taskFeedback.undo&&<button ref={taskUndo} className="text-button" disabled={undoingTask||!undoCurrent}
+     onClick={()=>void undoCardAction()}>撤销</button>}
+    <button className="icon-button" aria-label="关闭操作反馈" onClick={()=>setTaskFeedback(null)}><X size={16}/></button>
+   </div>}
+   {openTasks.length>0&&<section className="task-card-list"><h2>待办 · {openTasks.length}</h2>
+    {openTasks.map(renderTaskCard)}
+   </section>}
+   {completedTasks.length>0&&(taskStatus==="done"
+    ? <section className="task-card-list"><h2>已完成 · {completedTasks.length}</h2>{completedTasks.map(renderTaskCard)}</section>
+    : <details className="task-filter-panel" open={query.trim()||categoryFilter||tagFilter?true:undefined}>
+      <summary>已完成 · {completedTasks.length}</summary><div className="task-card-list">{completedTasks.map(renderTaskCard)}</div>
+     </details>)}
+   {!matchingTasks.length&&<Empty text="没有符合条件的任务。"/>}
+   {taskSchedule&&<TaskScheduleDialog key={taskSchedule.id} task={taskSchedule} today={todayForTasks}
+    onClose={()=>setTaskSchedule(null)} onSave={async date=>{
+     const updated=await moveTask(taskSchedule,date);
+     setTaskFeedback({task:updated,message:date?"已安排到 "+date:"已取消安排",
+      undo:()=>moveTask(updated,taskSchedule.plannedDate??null)});
+    }}/>}
+   </section>}
    {tab==="more"&&<details><summary>任务总结</summary><div className="summary-card"><div><span>任务完成率</span><h2>{progress}%</h2><p>已完成 {done} 项任务，共有 {tasks.length} 项任务记录。</p></div><div className="summary-bar"><span style={{width:progress+"%"}}/></div></div><div className="insight-grid"><div className="mini-card"><span>已完成</span><b>{done}<small> 项</small></b></div><div className="mini-card"><span>待处理</span><b>{pending.length}<small> 项</small></b></div><div className="mini-card"><span>总任务</span><b>{tasks.length}<small> 项</small></b></div></div><div className="reflection"><Sparkles size={18}/><div><b>给今天的自己一句话</b><p>完成比完美更重要。为已经付出的努力点个赞。</p></div></div></details>}
   </div></main>
-  <QuickCreate manual={openManual} smart={openSmart} menu={()=>setShowCreateMenu(true)}/>
+  <QuickCreate manual={openManual} smart={()=>openSmart(true)} menu={()=>setShowCreateMenu(true)}/>
   {showHelp&&<WorkspaceDialog label="键盘快捷键" variant="modal" onClose={()=>setShowHelp(false)}>
    <div className="modal-head"><h3>键盘快捷键</h3><button className="icon-button" aria-label="关闭" onClick={()=>setShowHelp(false)}><X size={18}/></button></div>
    <ul><li>Alt + 1–5 切换主页面</li><li>N 手动创建任务</li><li>/ 搜索任务</li><li>空格 激活聚焦按钮</li><li>Ctrl + Enter 保存手动创建表单</li><li>Esc 关闭弹层</li><li>? 显示键盘快捷键</li></ul>
   </WorkspaceDialog>}
   {editing&&<TaskEditor key={editing.id} task={editing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} online={online} onClose={()=>setEditing(null)} onSave={async patch=>{await patchTask(editing.id,patch);setEditing(null);}}/>}
-  {showCreateMenu&&<WorkspaceDialog label="新建" variant="modal" onClose={()=>setShowCreateMenu(false)}><div className="modal-head"><h3>新建</h3><button className="icon-button" aria-label="关闭" onClick={()=>setShowCreateMenu(false)}><X size={18}/></button></div><div className="project-actions"><button className="primary-button" onClick={openManual}>普通任务</button><button className="primary-button" disabled={!online} onClick={()=>{setShowCreateMenu(false);setTab("goals");setProjectCreateRequest(v=>v+1)}}>项目</button><button className="primary-button" disabled={!online} onClick={()=>{setShowCreateMenu(false);setKind("flexible");setShowAdd(true)}}>灵活目标</button><button className="text-button" onClick={openSmart}>智能录入</button></div></WorkspaceDialog>}{showAdd&&<WorkspaceDialog label={kind==="flexible"?"创建灵活目标":"手动创建"} variant="modal taxonomy-modal" onClose={()=>{if(!creating&&!tagPending)setShowAdd(false);}}><form onSubmit={e=>{e.preventDefault();void addTask();}} onKeyDown={e=>{if(e.ctrlKey&&e.key==="Enter"&&!e.nativeEvent.isComposing&&!e.defaultPrevented){e.preventDefault();e.currentTarget.requestSubmit();}}}><div className="modal-head"><h3>{kind==="normal"?"新建任务":"新建灵活目标"}</h3><button className="icon-button" type="button" aria-label="关闭" disabled={creating||tagPending} onClick={()=>setShowAdd(false)}><X size={18}/></button></div><label htmlFor="new-item-title">{kind==="normal"?"任务名称":"目标名称"}</label><input id="new-item-title" data-initial-focus value={draft} onChange={e=>setDraft(e.target.value)} placeholder="例如：完成项目方案初稿"/>{kind==="normal"?<><label>计划执行日期（选填）</label><input type="date" value={newPlanned} onChange={e=>setNewPlanned(e.target.value)}/><label>截止日期（选填）</label><input type="date" value={newDue} onChange={e=>setNewDue(e.target.value)}/></>:<><label>周期</label><select value={cycle} onChange={e=>setCycle(e.target.value)}><option value="day">每天</option><option value="week">每周</option><option value="month">每月</option></select><label>目标次数</label><input type="number" min={1} max={1000} step={1} value={target} onChange={e=>setTarget(e.target.value)}/><label><input type="checkbox" checked={repeatGoal} onChange={e=>setRepeatGoal(e.target.checked)}/> 下一周期自动延续</label></>}<label>{kind==="flexible"?"每次预计耗时（分钟，选填）":"预计耗时（分钟，选填）"}</label><input type="number" min={1} max={10080} step={1} value={newMinutes} onChange={e=>setNewMinutes(e.target.value)} placeholder="未估时"/>{kind==="normal"&&<><label>优先级</label><div className="priority-options">{(["low","medium","high"] as const).map(p=><button key={p} type="button" aria-pressed={priority===p} className={priority===p?"chosen":""} onClick={()=>setPriority(p)}>{p==="low"?"低":p==="medium"?"中":"高"}</button>)}</div></>}{online&&<details><summary>分类与标签</summary><ClassificationFields taxonomy={taxonomy} value={newClassification} onChange={setNewClassification} onCreateTag={addTag}/></details>}{createError&&<p role="alert">{createError}</p>}<button className="primary-button full" type="submit" disabled={creating||tagPending||!draft.trim()||(kind==="flexible"&&(!online||!Number.isInteger(Number(target))||Number(target)<1||Number(target)>1000))||(newMinutes!==""&&(!Number.isInteger(Number(newMinutes))||Number(newMinutes)<1||Number(newMinutes)>10080))}>{creating?"保存中…":kind==="flexible"?"创建目标":"创建任务"}</button></form></WorkspaceDialog>}
-  {assistant&&<WorkspaceDialog label="智能录入与个人秘书" variant="assistant-panel" onClose={()=>setAssistant(false)}><div className="assistant-head"><div className="assistant-avatar"><Sparkles size={18}/></div><div><b>DayFlow AI</b><small>AI 个人秘书</small></div><button className="icon-button" aria-label="关闭" onClick={()=>setAssistant(false)}><X size={19}/></button></div><div className="assistant-body"><button className="text-button" disabled={busy||saving} onClick={()=>{if((conversation.length||batch.length||taskDraft)&&!window.confirm("开启新对话并清空当前未保存草稿？"))return;setConversation([]);setSources([]);setProjectTitle("");setProjectTarget("");setBatch([]);setTaskDraft(null);setAiReply("你好，请告诉我你的目标。");}}>新对话</button>{conversation.slice(0,-1).map((m,i)=><div key={i} className="assistant-message" style={{whiteSpace:"pre-wrap"}}><b>{m.role==="user"?"我":"个人秘书"}</b><p>{m.content}</p></div>)}<div className="assistant-message" style={{whiteSpace:"pre-wrap"}}>{aiReply}</div><label><input type="checkbox" checked={allowSearch} disabled={busy||saving} onChange={e=>setAllowSearch(e.target.checked)}/> 允许本次会话自动联网（最多3次搜索/轮）</label>{sources.length>0&&<div className="assistant-message"><b>本次对话累计搜索资料（网页摘要，非全文核实）</b>{sources.map((s,i)=><p key={s.url}>{i+1}. <a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><br/><small>查询时间：{s.retrievedAt}</small></p>)}</div>}{taskDraft&&<div className="assistant-message"><b>待确认任务 · 可编辑</b><fieldset disabled={saving||busy} style={{border:0,padding:0,margin:"12px 0",display:"grid",gap:10,minWidth:0}}><label>任务名称<input style={{display:"block",width:"100%",boxSizing:"border-box"}} value={taskDraft.title} maxLength={240} onChange={e=>setTaskDraft({...taskDraft,title:e.target.value})}/></label><label>截止日期<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="date" value={taskDraft.dueDate||""} onChange={e=>setTaskDraft({...taskDraft,dueDate:e.target.value||null})}/></label><button type="button" className="text-button" onClick={()=>setTaskDraft({...taskDraft,dueDate:null})}>清空截止日期</button><label>优先级<select style={{display:"block",width:"100%"}} value={taskDraft.priority} onChange={e=>setTaskDraft({...taskDraft,priority:e.target.value as Task["priority"]})}><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>分类<input style={{display:"block",width:"100%",boxSizing:"border-box"}} value={taskDraft.category} maxLength={80} onChange={e=>setTaskDraft({...taskDraft,category:e.target.value})}/></label><label>预计耗时（分钟，可留空）<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="number" min={1} max={10080} step={1} value={taskDraft.estimatedMinutes??""} onChange={e=>setTaskDraft({...taskDraft,estimatedMinutes:e.target.value===""?null:Number(e.target.value)})}/></label></fieldset>{(!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes))&&<p role="alert">任务名称和分类不能为空，耗时须为1至10080的整数分钟或留空。</p>}<button className="primary-button" disabled={saving||busy||!online||!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes)} onClick={confirmTask}>{saving?"保存中…":"确认创建"}</button> <button className="text-button" disabled={saving} onClick={()=>{setTaskDraft(null);setAiReply("已取消，未创建任务。")}}>取消</button>{!online&&<p>数据库未连接，暂不能保存。</p>}</div>}{batch.length>0&&<div className="assistant-message"><b>智能拆解 · {selectedBatch.length}/{batch.length} 项已选择</b><p>已知预计耗时合计：{selectedBatch.reduce((sum,t)=>sum+(validMinutes(t.estimatedMinutes)?t.estimatedMinutes??0:0),0)} 分钟（{selectedBatch.filter(t=>t.estimatedMinutes==null).length} 项未估时）</p><fieldset disabled={saving||busy} style={{border:0,padding:0,minWidth:0}}><button className="text-button" onClick={()=>setBatch(prev=>prev.map(t=>({...t,selected:true})))}>全选</button> <button className="text-button" onClick={()=>setBatch(prev=>prev.map(t=>({...t,selected:false})))}>取消全选</button>{batch.map((t,i)=><div key={i} style={{borderTop:"1px solid #ddd",padding:"12px 0",display:"grid",gap:8}}><label><input type="checkbox" checked={t.selected} onChange={e=>editBatch(i,{selected:e.target.checked})}/> 任务 {i+1}</label>{!!t.dependsOn?.length&&<small>前置任务：{t.dependsOn.map(n=>batch[n-1]?.title??("任务 "+n)).join("、")}</small>}{!!t.waitDays&&<small>执行后预计外部等待：{t.waitDays} 天（不计入人工耗时）</small>}<label>任务名称<input style={{display:"block",width:"100%",boxSizing:"border-box"}} maxLength={240} value={t.title} onChange={e=>editBatch(i,{title:e.target.value})}/></label><label>截止日期<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="date" value={t.dueDate||""} onChange={e=>editBatch(i,{dueDate:e.target.value||null})}/></label><button className="text-button" onClick={()=>editBatch(i,{dueDate:null})}>清空截止日期</button><label>优先级<select value={t.priority} onChange={e=>editBatch(i,{priority:e.target.value as Task["priority"]})}><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>分类<input style={{display:"block",width:"100%",boxSizing:"border-box"}} maxLength={80} value={t.category} onChange={e=>editBatch(i,{category:e.target.value})}/></label><label>预计耗时（分钟，可留空）<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="number" min={1} max={10080} step={1} value={t.estimatedMinutes??""} onChange={e=>editBatch(i,{estimatedMinutes:e.target.value===""?null:Number(e.target.value)})}/></label></div>)}</fieldset>{!validBatch&&<p>请选择任务，填写名称和分类，耗时须为1至10080的整数分钟或留空。</p>}{!online&&<p>数据库未连接，暂不能保存。</p>}<button className="primary-button" disabled={!validBatch||saving||busy||!online} onClick={confirmBatch}>{saving?"保存中…":"确认创建 "+selectedBatch.length+" 项任务"}</button>{conversation.length>0&&<fieldset disabled={busy||saving} style={{display:"grid",gap:8,marginTop:12}}><legend>或保存为个人事务</legend>{missingPrerequisites&&<p role="alert">所选任务缺少前置任务，请重新勾选相关任务。</p>}<label>项目名称<input value={projectTitle} maxLength={240} onChange={e=>setProjectTitle(e.target.value)}/></label><label>目标日期（可选）<input type="date" value={projectTarget} onChange={e=>setProjectTarget(e.target.value)}/></label><button className="primary-button" disabled={!online||!validBatch||missingPrerequisites||!projectTitle.trim()} onClick={saveProject}>保存为项目</button></fieldset>} <button className="text-button" disabled={saving} onClick={()=>{setBatch([]);setAiReply("已取消，未创建任务。")}}>取消</button></div>}<div className="assistant-note">直接发送目标，秘书会判断是否需要澄清或拆解。任务草稿需确认后保存；当前对话仅保留在本次页面；联网需授权及服务端配置。</div></div><VoiceInput disabled={busy||saving} onText={text=>setAiText(old=>old+(old?" ":"")+text)}/><div className="assistant-input"><input data-initial-focus aria-label="智能录入内容" value={aiText} onChange={e=>setAiText(e.target.value)} disabled={busy||saving} placeholder="告诉我你正在计划什么..." onKeyDown={e=>e.key==="Enter"&&ask()}/><button onClick={ask} disabled={busy||saving||!aiText.trim()} aria-label="发送聊天"><Send size={17}/></button><button onClick={parseTask} disabled={busy||saving||!aiText.trim()} aria-label="解析任务"><Plus size={17}/></button><button onClick={breakdown} disabled={busy||saving||!aiText.trim()} aria-label="智能拆解" title="智能拆解"><Sparkles size={17}/></button></div></WorkspaceDialog>}
+  {showCreateMenu&&<WorkspaceDialog label="新建" variant="modal" onClose={()=>setShowCreateMenu(false)}><div className="modal-head"><h3>新建</h3><button className="icon-button" aria-label="关闭" onClick={()=>setShowCreateMenu(false)}><X size={18}/></button></div><div className="project-actions"><button className="primary-button" onClick={openManual}>普通任务</button><button className="primary-button" disabled={!online} onClick={()=>{setShowCreateMenu(false);setTab("goals");setProjectCreateRequest(v=>v+1)}}>项目</button><button className="primary-button" disabled={!online} onClick={()=>{setShowCreateMenu(false);setKind("flexible");setShowAdd(true)}}>灵活目标</button><button className="text-button" onClick={()=>openSmart(true)}>智能录入</button></div></WorkspaceDialog>}{showAdd&&<WorkspaceDialog label={kind==="flexible"?"创建灵活目标":"手动创建"} variant="modal taxonomy-modal" onClose={()=>{if(!creating&&!tagPending)setShowAdd(false);}}><form onSubmit={e=>{e.preventDefault();void addTask();}} onKeyDown={e=>{if(e.ctrlKey&&e.key==="Enter"&&!e.nativeEvent.isComposing&&!e.defaultPrevented){e.preventDefault();e.currentTarget.requestSubmit();}}}><div className="modal-head"><h3>{kind==="normal"?"新建任务":"新建灵活目标"}</h3><button className="icon-button" type="button" aria-label="关闭" disabled={creating||tagPending} onClick={()=>setShowAdd(false)}><X size={18}/></button></div><label htmlFor="new-item-title">{kind==="normal"?"任务名称":"目标名称"}</label><input id="new-item-title" data-initial-focus maxLength={240} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="例如：完成项目方案初稿"/>{kind==="normal"&&<button type="button" className="text-button" disabled={creating||tagPending}
+      onClick={()=>{setShowAdd(false);openSmart(true);}}>智能录入</button>}
+    {kind==="normal"?<details className="quick-create-options" open={createError?true:undefined}><summary>任务属性（选填）</summary>
+     <label>计划执行日期<input type="date" min={todayForTasks} value={newPlanned} onChange={e=>setNewPlanned(e.target.value)}/></label>
+     <label>截止日期<input type="date" value={newDue} onChange={e=>setNewDue(e.target.value)}/></label>
+     <label>预计耗时（分钟）<input type="number" min={1} max={10080} step={1} value={newMinutes} onChange={e=>setNewMinutes(e.target.value)} placeholder="未估时"/></label>
+     <div className="priority-options" role="group" aria-label="优先级">
+      {(["low","medium","high"] as const).map(p=><button key={p} type="button" aria-pressed={priority===p}
+       className={priority===p?"chosen":""} onClick={()=>setPriority(p)}>{p==="low"?"低":p==="medium"?"中":"高"}</button>)}
+     </div>
+     {online&&<details><summary>分类与标签</summary><ClassificationFields taxonomy={taxonomy} value={newClassification} onChange={setNewClassification} onCreateTag={addTag}/></details>}
+    </details>:<>
+     <label>周期<select value={cycle} onChange={e=>setCycle(e.target.value)}><option value="day">每天</option><option value="week">每周</option><option value="month">每月</option></select></label>
+     <label>目标次数<input type="number" min={1} max={1000} step={1} value={target} onChange={e=>setTarget(e.target.value)}/></label>
+     <label><input type="checkbox" checked={repeatGoal} onChange={e=>setRepeatGoal(e.target.checked)}/> 下一周期自动延续</label>
+     <label>每次预计耗时（分钟，选填）<input type="number" min={1} max={10080} step={1} value={newMinutes} onChange={e=>setNewMinutes(e.target.value)} placeholder="未估时"/></label>
+     {online&&<details><summary>分类与标签</summary><ClassificationFields taxonomy={taxonomy} value={newClassification} onChange={setNewClassification} onCreateTag={addTag}/></details>}
+    </>}{createError&&<p role="alert">{createError}</p>}<button className="primary-button full" type="submit" disabled={creating||tagPending||!draft.trim()||(kind==="flexible"&&(!online||!Number.isInteger(Number(target))||Number(target)<1||Number(target)>1000))||(newMinutes!==""&&(!Number.isInteger(Number(newMinutes))||Number(newMinutes)<1||Number(newMinutes)>10080))}>{creating?"保存中…":kind==="flexible"?"创建目标":"创建任务"}</button></form></WorkspaceDialog>}
+  {assistant&&<WorkspaceDialog label={quickCapture?"智能录入":"智能录入与个人秘书"} variant="assistant-panel" onClose={()=>setAssistant(false)}><div className="assistant-head"><div className="assistant-avatar"><Sparkles size={18}/></div><div><b>DayFlow AI</b><small>{quickCapture?"智能录入":"AI 个人秘书"}</small></div><button className="icon-button" aria-label="关闭" onClick={()=>setAssistant(false)}><X size={19}/></button></div><div className="assistant-body">{!quickCapture&&<><button className="text-button" disabled={busy||saving} onClick={()=>{if((conversation.length||batch.length||taskDraft)&&!window.confirm("开启新对话并清空当前未保存草稿？"))return;setConversation([]);setSources([]);setProjectTitle("");setProjectTarget("");setBatch([]);setTaskDraft(null);setAiReply("你好，请告诉我你的目标。");}}>新对话</button>{conversation.slice(0,-1).map((m,i)=><div key={i} className="assistant-message" style={{whiteSpace:"pre-wrap"}}><b>{m.role==="user"?"我":"个人秘书"}</b><p>{m.content}</p></div>)}<label><input type="checkbox" checked={allowSearch} disabled={busy||saving} onChange={e=>setAllowSearch(e.target.checked)}/> 允许本次会话自动联网（最多3次搜索/轮）</label>{sources.length>0&&<div className="assistant-message"><b>本次对话累计搜索资料（网页摘要，非全文核实）</b>{sources.map((s,i)=><p key={s.url}>{i+1}. <a href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a><br/><small>查询时间：{s.retrievedAt}</small></p>)}</div>}</>}<div className="assistant-message" role="status" style={{whiteSpace:"pre-wrap"}}>{quickCapture&&aiReply===assistantGreeting?"描述一项任务，解析并核对后即可创建。":aiReply}</div>{taskDraft&&<div className="assistant-message"><b>待确认任务 · 可编辑</b><fieldset disabled={saving||busy} style={{border:0,padding:0,margin:"12px 0",display:"grid",gap:10,minWidth:0}}><label>任务名称<input style={{display:"block",width:"100%",boxSizing:"border-box"}} value={taskDraft.title} maxLength={240} onChange={e=>setTaskDraft({...taskDraft,title:e.target.value})}/></label><label>截止日期<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="date" value={taskDraft.dueDate||""} onChange={e=>setTaskDraft({...taskDraft,dueDate:e.target.value||null})}/></label><button type="button" className="text-button" onClick={()=>setTaskDraft({...taskDraft,dueDate:null})}>清空截止日期</button><label>优先级<select style={{display:"block",width:"100%"}} value={taskDraft.priority} onChange={e=>setTaskDraft({...taskDraft,priority:e.target.value as Task["priority"]})}><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>分类<input style={{display:"block",width:"100%",boxSizing:"border-box"}} value={taskDraft.category} maxLength={80} onChange={e=>setTaskDraft({...taskDraft,category:e.target.value})}/></label><label>预计耗时（分钟，可留空）<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="number" min={1} max={10080} step={1} value={taskDraft.estimatedMinutes??""} onChange={e=>setTaskDraft({...taskDraft,estimatedMinutes:e.target.value===""?null:Number(e.target.value)})}/></label></fieldset>{(!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes))&&<p role="alert">任务名称和分类不能为空，耗时须为1至10080的整数分钟或留空。</p>}<button className="primary-button" disabled={saving||busy||!online||!taskDraft.title.trim()||!taskDraft.category.trim()||!validMinutes(taskDraft.estimatedMinutes)} onClick={confirmTask}>{saving?"保存中…":"确认创建"}</button> <button className="text-button" disabled={saving} onClick={()=>{setTaskDraft(null);setAiReply("已取消，未创建任务。")}}>取消</button>{!online&&<p>数据库未连接，暂不能保存。</p>}</div>}{!quickCapture&&batch.length>0&&<div className="assistant-message"><b>智能拆解 · {selectedBatch.length}/{batch.length} 项已选择</b><p>已知预计耗时合计：{selectedBatch.reduce((sum,t)=>sum+(validMinutes(t.estimatedMinutes)?t.estimatedMinutes??0:0),0)} 分钟（{selectedBatch.filter(t=>t.estimatedMinutes==null).length} 项未估时）</p><fieldset disabled={saving||busy} style={{border:0,padding:0,minWidth:0}}><button className="text-button" onClick={()=>setBatch(prev=>prev.map(t=>({...t,selected:true})))}>全选</button> <button className="text-button" onClick={()=>setBatch(prev=>prev.map(t=>({...t,selected:false})))}>取消全选</button>{batch.map((t,i)=><div key={i} style={{borderTop:"1px solid #ddd",padding:"12px 0",display:"grid",gap:8}}><label><input type="checkbox" checked={t.selected} onChange={e=>editBatch(i,{selected:e.target.checked})}/> 任务 {i+1}</label>{!!t.dependsOn?.length&&<small>前置任务：{t.dependsOn.map(n=>batch[n-1]?.title??("任务 "+n)).join("、")}</small>}{!!t.waitDays&&<small>执行后预计外部等待：{t.waitDays} 天（不计入人工耗时）</small>}<label>任务名称<input style={{display:"block",width:"100%",boxSizing:"border-box"}} maxLength={240} value={t.title} onChange={e=>editBatch(i,{title:e.target.value})}/></label><label>截止日期<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="date" value={t.dueDate||""} onChange={e=>editBatch(i,{dueDate:e.target.value||null})}/></label><button className="text-button" onClick={()=>editBatch(i,{dueDate:null})}>清空截止日期</button><label>优先级<select value={t.priority} onChange={e=>editBatch(i,{priority:e.target.value as Task["priority"]})}><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label><label>分类<input style={{display:"block",width:"100%",boxSizing:"border-box"}} maxLength={80} value={t.category} onChange={e=>editBatch(i,{category:e.target.value})}/></label><label>预计耗时（分钟，可留空）<input style={{display:"block",width:"100%",boxSizing:"border-box"}} type="number" min={1} max={10080} step={1} value={t.estimatedMinutes??""} onChange={e=>editBatch(i,{estimatedMinutes:e.target.value===""?null:Number(e.target.value)})}/></label></div>)}</fieldset>{!validBatch&&<p>请选择任务，填写名称和分类，耗时须为1至10080的整数分钟或留空。</p>}{!online&&<p>数据库未连接，暂不能保存。</p>}<button className="primary-button" disabled={!validBatch||saving||busy||!online} onClick={confirmBatch}>{saving?"保存中…":"确认创建 "+selectedBatch.length+" 项任务"}</button>{conversation.length>0&&<fieldset disabled={busy||saving} style={{display:"grid",gap:8,marginTop:12}}><legend>或保存为个人事务</legend>{missingPrerequisites&&<p role="alert">所选任务缺少前置任务，请重新勾选相关任务。</p>}<label>项目名称<input value={projectTitle} maxLength={240} onChange={e=>setProjectTitle(e.target.value)}/></label><label>目标日期（可选）<input type="date" value={projectTarget} onChange={e=>setProjectTarget(e.target.value)}/></label><button className="primary-button" disabled={!online||!validBatch||missingPrerequisites||!projectTitle.trim()} onClick={saveProject}>保存为项目</button></fieldset>} <button className="text-button" disabled={saving} onClick={()=>{setBatch([]);setAiReply("已取消，未创建任务。")}}>取消</button></div>}{!quickCapture&&<div className="assistant-note">直接发送目标，秘书会判断是否需要澄清或拆解。任务草稿需确认后保存；当前对话仅保留在本次页面；联网需授权及服务端配置。</div>}</div><VoiceInput disabled={busy||saving} onText={text=>setAiText(old=>old+(old?" ":"")+text)}/><div className="assistant-input"><input data-initial-focus aria-label="智能录入内容" value={aiText} onChange={e=>setAiText(e.target.value)} disabled={busy||saving} placeholder="告诉我你正在计划什么..." onKeyDown={e=>{if(e.key==="Enter"&&!e.nativeEvent.isComposing&&!e.repeat) void (quickCapture?parseTask():ask());}}/>{!quickCapture&&<button onClick={ask} disabled={busy||saving||!aiText.trim()} aria-label="发送聊天"><Send size={17}/></button>}<button onClick={parseTask} disabled={busy||saving||!aiText.trim()} aria-label="解析任务">{quickCapture?"解析任务":<Plus size={17}/>}</button>{!quickCapture&&<button onClick={breakdown} disabled={busy||saving||!aiText.trim()} aria-label="智能拆解" title="智能拆解"><Sparkles size={17}/></button>}</div></WorkspaceDialog>}
  </div>
 }
 type VoiceRecognition={lang:string;continuous:boolean;interimResults:boolean;onresult:((e:{resultIndex:number;results:ArrayLike<{isFinal:boolean;0:{transcript:string}}>})=>void)|null;onerror:((e:{error:string})=>void)|null;onend:(()=>void)|null;start:()=>void;stop:()=>void;abort:()=>void};
@@ -348,7 +515,6 @@ function DeletedTasks({onRestore}:{onRestore:(task:Task)=>void}){
  </details>;
 }
 
-function TaskRow({task,tags,onToggle,onDelete,onEdit,onSchedule,online}:{task:Task;tags?:Taxonomy["tags"];onToggle:(id:string)=>Promise<void>;onDelete:(id:string)=>Promise<void>;onEdit:()=>void;onSchedule:(date:string|null)=>Promise<void>;online:boolean}){const [busy,setBusy]=useState(false);const lock=useRef(false);const [error,setError]=useState("");async function act(fn:()=>Promise<void>){if(lock.current)return;lock.current=true;setBusy(true);setError("");try{await fn();}catch{setError("保存失败，请重试");}finally{lock.current=false;setBusy(false);}}return <div className={"task-row "+(task.completed?"completed":"")}><button className="check-button" disabled={busy} aria-label={task.completed?"撤销完成":"完成任务"} onClick={()=>void act(()=>onToggle(task.id))}>{task.completed?<CheckCircle2 size={20}/>:<Circle size={20}/>}</button><div className="task-info"><button className="text-button" disabled={busy} onClick={onEdit} style={{textAlign:"left",padding:0,fontWeight:600}}>{task.title}</button><div><span className={"priority "+task.priority}>{task.priority==="high"?"高优先级":task.priority==="medium"?"中优先级":"低优先级"}</span>{!task.completed&&task.estimatedMinutes!=null&&<span className="task-category">预计 {task.estimatedMinutes} 分钟</span>}{task.completed&&<span className="task-category">{task.actualMinutes!=null?`实际 ${task.actualMinutes} 分钟`:"实际耗时未记录"}</span>}{task.completed&&task.completedAt&&<span className="task-category">完成 · {localDay(new Date(task.completedAt))}</span>}{!task.completed&&task.dueDate&&<span className={task.dueDate.slice(0,10)<localDay(new Date())?"priority high":"task-category"}>{task.dueDate.slice(0,10)<localDay(new Date())?"已逾期 · ":task.dueDate.slice(0,10)===localDay(new Date())?"今天截止 · ":"截止 · "}{task.dueDate.slice(0,10)}</span>}{!task.completed&&<span className="task-category">{task.plannedDate?"计划 · "+task.plannedDate:"待安排"}</span>}</div></div><details className="task-row-actions"><summary aria-label="任务操作">⋯</summary><div className="task-row-menu"><button className="text-button" disabled={busy} onClick={onEdit}>编辑</button>{online&&!task.completed&&<><button className="text-button" disabled={busy} onClick={()=>void act(()=>onSchedule(localDay(new Date())))}>安排今天</button><button className="text-button" disabled={busy} onClick={()=>{const d=new Date();d.setDate(d.getDate()+1);void act(()=>onSchedule(localDay(d)));}}>安排明天</button><button className="text-button" disabled={busy||!task.plannedDate} onClick={()=>void act(()=>onSchedule(null))}>取消安排</button></>}<button className="text-button" disabled={busy} onClick={()=>{if(window.confirm("删除任务「"+task.title+"」？"))void act(()=>onDelete(task.id));}}>删除任务</button></div>{(task.category&&task.category!=="收件箱"||!!tags?.length)&&<small className="muted">{[task.category==="收件箱"?"":task.category,...(tags??[]).map(tag=>tag.name)].filter(Boolean).join(" · ")}</small>}</details>{error&&<small role="alert">{error}</small>}</div>}
 function Empty({text}:{text:string}){return <div className="empty-inline"><Check size={18}/>{text}</div>}
 
 type Preferences={workdays:number[];wake:string;sleep:string;start:string;end:string;lunchStart:string;lunchEnd:string;focus:number;rest:number;buffer:number;unknown:number};

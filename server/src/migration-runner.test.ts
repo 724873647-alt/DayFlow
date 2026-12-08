@@ -657,6 +657,24 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(history[1].completed_at.getTime()-history[0].completed_at.getTime()).toBeGreaterThan(86400000);
     });
 
+    it("creates a quick task with a validated plan date or rolls back the entire creation", async () => {
+      await runMigrations(pool,migrations);
+      expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30})).status).toBe(200);
+      const first=task({plannedDate:date,dueDate:date,estimatedMinutes:40,planningTimeZone:"UTC"});
+      const second=task({plannedDate:date,dueDate:date,estimatedMinutes:40,planningTimeZone:"UTC"});
+      const late=task({plannedDate:date,dueDate:"2099-12-30",estimatedMinutes:10,planningTimeZone:"UTC"});
+      const accepted=await request("/tasks","POST",first);
+      expect(accepted.status).toBe(201);
+      expect(accepted.data.task).toMatchObject({id:first.id,plannedDate:date,completedAt:null});
+      const overCapacity=await request("/tasks","POST",second);
+      expect(overCapacity.status).toBe(409);
+      expect(overCapacity.data.error).toContain("安排容量已不足");
+      const afterDeadline=await request("/tasks","POST",late);
+      expect(afterDeadline.status).toBe(409);
+      expect(afterDeadline.data.error).toContain("晚于截止日期");
+      expect((await request("/tasks")).data.tasks.map((row:{id:string})=>row.id)).toEqual([first.id]);
+    });
+
     it("rolls back project scheduling when shared capacity is exceeded", async () => {
       await runMigrations(pool,migrations);
       expect((await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30})).status).toBe(200);

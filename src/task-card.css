@@ -1,0 +1,91 @@
+.tasks-workspace .page-heading { margin-bottom: 18px; }
+.tasks-workspace .search-box { min-height: 44px; }
+.task-scope-controls, .task-scope-buttons, .task-schedule-actions, .task-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.task-scope-controls { margin-block: 12px 18px; }
+.task-scope-buttons { gap: 4px; }
+.tasks-workspace :is(button, select, summary), .task-schedule button,
+.quick-create-options summary { min-height: 44px; }
+.task-scope-buttons button[aria-pressed="true"] {
+  background: var(--df-accent-soft);
+  border-radius: 8px;
+  font-weight: 650;
+}
+.task-feedback {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  padding: 4px 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--df-divider);
+  border-radius: 12px;
+  background: var(--df-surface);
+}
+.task-feedback span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.task-card-list { display: grid; gap: 8px; margin-block: 8px 16px; }
+.task-card-list h2 { margin: 0 0 4px; font-size: 15px; }
+.task-card {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 4px 8px;
+  align-items: start;
+  padding: 6px;
+  background: var(--df-surface);
+  border: 1px solid var(--df-divider);
+  border-radius: 12px;
+  touch-action: pan-y pinch-zoom;
+  animation: task-card-enter 160ms ease-out;
+}
+.task-card .check-button { width: 44px; place-items: center; color: var(--df-accent); }
+.task-card .task-card-title {
+  padding: 4px 0;
+  max-width: 100%;
+  text-align: start;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  color: var(--df-text);
+}
+.task-card[data-completed="true"] .task-card-title { color: var(--df-muted); text-decoration: line-through; }
+.task-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--df-muted);
+  overflow-wrap: anywhere;
+}
+.task-card-emphasis, .task-card-error { color: var(--df-danger); }
+.task-card-error { grid-column: 2 / -1; margin: 0 0 6px; }
+.task-card-actions { grid-column: 3; max-width: none; position: relative; }
+.task-card-actions .task-row-menu {
+  width: max-content;
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 3;
+  padding: 4px;
+  background: var(--df-surface);
+  border: 1px solid var(--df-control-border);
+  border-radius: 8px;
+  justify-items: stretch;
+}
+.task-card-actions .task-row-menu button { display: flex; align-items: center; gap: 6px; }
+.task-schedule-actions { margin-top: 10px; }
+.quick-create-options summary { display: flex; align-items: center; cursor: pointer; }
+.quick-create-options summary::before { content: "▸"; margin-inline-end: 6px; }
+.quick-create-options[open] > summary::before { content: "▾"; }
+.quick-create-options .priority-options { flex-wrap: wrap; margin-block: 10px; }
+.quick-create-options .priority-options button { min-height: 44px; }
+.assistant-input button[aria-label="解析任务"] { width: auto; min-width: 44px; padding-inline: 8px; }
+@keyframes task-card-enter {
+  from { opacity: .55; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-card { animation: none; }
+}

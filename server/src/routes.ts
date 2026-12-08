@@ -52,8 +52,22 @@ router.get("/tasks/deleted", async (_req,res,next)=>{
 });
 router.post("/tasks", async (req,res,next)=>{
  try {
-  const t=taskSchema.extend({plannedDate:draftSchema.shape.dueDate.optional(),dueDate:draftSchema.shape.dueDate.optional()}).parse(req.body);
-  const task=await inTransaction(client=>createTask(client,t,t.plannedDate??null));
+  const t=taskSchema.extend({
+   plannedDate:draftSchema.shape.dueDate.optional(),dueDate:draftSchema.shape.dueDate.optional(),
+   planningTimeZone:planningZone.unwrap().optional()
+  }).parse(req.body);
+  const task=await inTransaction(async client=>{
+   const date=t.plannedDate??null;
+   if(!date||!t.planningTimeZone)return createTask(client,t,date);
+   const today=planningToday(t.planningTimeZone);
+   if(date<today)throw new TaxonomyError(409,"不能安排到过去日期");
+   if(t.dueDate&&t.dueDate>=today&&date>t.dueDate)throw new TaxonomyError(409,"计划日期晚于截止日期");
+   await lockPlanning(client);
+   const created=await createTask(client,t,date);
+   if(await exceedsPlanningCapacity(client,[date],today,t.planningTimeZone))
+    throw new TaxonomyError(409,"安排容量已不足，请选择其他日期");
+   return created;
+  });
   res.status(201).json({task});
  } catch(e){next(e);}
 });
@@ -482,6 +496,19 @@ async function validateManualMove(client: PoolClient, move: {id:string;to:string
  }
 }
 
+async function lockPlanning(client:PoolClient){
+ await client.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");
+}
+
+async function exceedsPlanningCapacity(client:PoolClient,dates:string[],today:string,timeZone:string){
+ if(!dates.length)return false;
+ const q=await client.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
+ const rows=(await client.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
+ const {days}=await planningLoads(client,p,rows,dates,today,timeZone,new Set<string>());
+ return days.some(day=>day.load>day.budget);
+}
+
 router.post("/planning/apply",async(req,res,next)=>{
  const manual=req.body?.manualMove!==undefined;
  const move=z.object({id:z.string().uuid(),from:scheduleDate.nullable(),to:scheduleDate.nullable()});
@@ -489,16 +516,13 @@ router.post("/planning/apply",async(req,res,next)=>{
  const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});
  const today=planningToday(zone.data);
  if(!manual&&parsed.data.some(t=>t.to!==null&&t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
- try{const client=await pool.connect();try{await client.query("BEGIN");await client.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");if(manual){
+ try{const client=await pool.connect();try{await client.query("BEGIN");await lockPlanning(client);if(manual){
    const error=await validateManualMove(client,parsed.data[0],today);
    if(error){await client.query("ROLLBACK");return res.status(409).json({error});}
  }
- for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND (due_date IS NULL OR due_date >= $2 OR due_date < $4 OR $2::date IS NULL) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from,today]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务状态、截止日期或原安排已变化，请核对后重试"});}}const q=await client.query("SELECT preferences FROM capacity_preferences WHERE id=1");
- const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await client.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
+ for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND (due_date IS NULL OR due_date >= $2 OR due_date < $4 OR $2::date IS NULL) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from,today]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务状态、截止日期或原安排已变化，请核对后重试"});}}
  const dates=[...new Set(parsed.data.flatMap(t=>t.to===null||t.to<today?[]:[t.to]))].sort();
- const {days}=dates.length?await planningLoads(client,p,rows,dates,today,zone.data,new Set<string>()):{days:[]};
- if(days.some(d=>d.load>d.budget)){await client.query("ROLLBACK");return res.status(409).json({error:"安排容量已不足，请重新生成建议"});}
+ if(await exceedsPlanningCapacity(client,dates,today,zone.data)){await client.query("ROLLBACK");return res.status(409).json({error:"安排容量已不足，请重新生成建议"});}
  const task=manual?(await client.query(`SELECT ${taskColumns} FROM tasks WHERE id=$1`,[parsed.data[0].id])).rows[0]:undefined;
  await client.query("COMMIT");res.json(manual?{task}:{ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
 });

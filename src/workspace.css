@@ -226,3 +226,4 @@
     scroll-behavior: auto !important;
   }
 }
+body:has(.app-shell) { min-width: 0; }
