@@ -243,20 +243,34 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
 const scheduleDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v);
 const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional(),status:z.enum(["pending","active","done","skipped"]).optional(),actualMinutes:z.number().int().min(0).max(10080).optional()});
 const scheduleSchema=z.object({date:scheduleDate,source:z.enum(["ai","rules"]),reason:z.string().max(500),workday:z.boolean(),available:z.number().int().min(0).max(1440),budget:z.number().int().min(0).max(1440),used:z.number().int().min(0).max(1440),configured:z.boolean(),dayStart:clock,dayEnd:clock,lunchStart:clock,lunchEnd:clock,blocks:z.array(scheduleBlock).max(1440),unscheduled:z.array(z.object({id:z.string().uuid(),title:z.string().max(240),minutes:z.number().int().positive(),reason:z.string().max(240)})).max(5000)});
-async function readDailySchedule(date: string){
+async function readDailySchedules(start: string, end: string){
  const q=await pool.query(`SELECT s.schedule, ARRAY(SELECT t.id::text FROM tasks t
   WHERE t.deleted_at IS NULL AND (s.schedule->'blocks' @> jsonb_build_array(jsonb_build_object('taskId',t.id))
   OR s.schedule->'unscheduled' @> jsonb_build_array(jsonb_build_object('id',t.id)))) AS active_ids
-  FROM daily_schedules s WHERE s.date=$1`,[date]);
- if(!q.rowCount)return null;
- const {schedule,active_ids}=q.rows[0];
- const plan=scheduleSchema.parse(schedule);
- const active=new Set<string>(active_ids);
- const blocks=plan.blocks.filter(b=>b.kind==="rest"||active.has(b.taskId??""));
- const minutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3));
- const used=blocks.reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0);
- return {...plan,blocks,used,unscheduled:plan.unscheduled.filter(t=>active.has(t.id))};
+  FROM daily_schedules s WHERE s.date BETWEEN $1 AND $2 ORDER BY s.date`,[start,end]);
+ return q.rows.map(({schedule,active_ids})=>{
+  const plan=scheduleSchema.parse(schedule);
+  const active=new Set<string>(active_ids);
+  const blocks=plan.blocks.filter(b=>b.kind==="rest"||active.has(b.taskId??""));
+  const minutes=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3));
+  const used=blocks.reduce((n,b)=>n+minutes(b.end)-minutes(b.start),0);
+  return {...plan,blocks,used,unscheduled:plan.unscheduled.filter(t=>active.has(t.id))};
+ });
 }
+async function readDailySchedule(date: string){
+ return (await readDailySchedules(date,date))[0]??null;
+}
+router.get("/daily-schedules",async(req,res,next)=>{
+ const range=z.object({start:scheduleDate,end:scheduleDate}).safeParse(req.query);
+ if(!range.success)return res.status(400).json({error:"日期无效"});
+ const {start,end}=range.data;
+ if(end<start||Date.parse(end)-Date.parse(start)>30*86400000)
+  return res.status(400).json({error:"日程查询范围最多为 31 天"});
+ try{
+  const plans=await readDailySchedules(start,end);
+  res.json({days:plans.map(({date,blocks})=>({date,blocks}))});
+ }catch(e){next(e);}
+});
 router.get("/daily-schedules/:date",async(req,res,next)=>{
  const d=scheduleDate.safeParse(req.params.date);if(!d.success)return res.status(400).json({error:"日期无效"});
  try{res.json({plan:await readDailySchedule(d.data)});}catch(e){next(e);}
@@ -439,18 +453,54 @@ router.post("/planning/balance",async(req,res,next)=>{
  }catch(e){next(e);}
 });
 const balanceApply=z.array(z.object({id:z.string().uuid(),from:scheduleDate.nullable(),to:scheduleDate})).min(1).max(500).refine(v=>new Set(v.map(t=>t.id)).size===v.length);
+
+async function validateManualMove(client: PoolClient, move: {id:string;to:string|null}, today: string) {
+ const saved=await client.query(
+  "SELECT 1 FROM daily_schedules WHERE date >= $1 AND schedule->'blocks' @> jsonb_build_array(jsonb_build_object('taskId',$2::text)) LIMIT 1",
+  [today,move.id]);
+ if(saved.rowCount)return "任务已有确认的计划时段，请先在智能每日计划中调整";
+ const task=(await client.query("SELECT project_id FROM tasks WHERE id=$1 AND deleted_at IS NULL",[move.id])).rows[0];
+ if(!task?.project_id)return;
+ const project=(await client.query("SELECT status,target_date FROM personal_projects WHERE id=$1 AND deleted_at IS NULL",[task.project_id])).rows[0];
+ if(project?.status!=="active")return "项目已暂停、完成或删除";
+ if(move.to&&project.target_date&&move.to>project.target_date)return "所选日期晚于项目目标日期";
+ type DependencyTask = {id:string;dependsOn:string[];waitDays:number;plannedDate:string|null;completed:boolean};
+ const {rows}=await client.query<DependencyTask>(
+  'SELECT id,depends_on AS "dependsOn",wait_days AS "waitDays",planned_date AS "plannedDate",completed FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[task.project_id]);
+ const tasks=new Map(rows.map(row=>[row.id,row]));
+ for(const row of rows){
+  const date=row.id===move.id?move.to:row.plannedDate;
+  if(row.completed||!date)continue;
+  for(const id of row.dependsOn){
+   if(row.id!==move.id&&id!==move.id)continue;
+   const prior=tasks.get(id);
+   if(prior?.completed)continue;
+   const priorDate=id===move.id?move.to:prior?.plannedDate;
+   if(!priorDate||Date.parse(date)-Date.parse(priorDate)<Math.max(1,prior?.waitDays??0)*86400000)
+    return "所选日期与项目的前置任务或等待时间冲突";
+  }
+ }
+}
+
 router.post("/planning/apply",async(req,res,next)=>{
- const parsed=balanceApply.safeParse(req.body?.moves);if(!parsed.success)return res.status(400).json({error:"调整数据无效"});
+ const manual=req.body?.manualMove!==undefined;
+ const move=z.object({id:z.string().uuid(),from:scheduleDate.nullable(),to:scheduleDate.nullable()});
+ const parsed=manual?z.array(move).safeParse([req.body.manualMove]):balanceApply.safeParse(req.body?.moves);if(!parsed.success)return res.status(400).json({error:"调整数据无效"});
  const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});
  const today=planningToday(zone.data);
- if(parsed.data.some(t=>t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
- try{const client=await pool.connect();try{await client.query("BEGIN");await client.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND (due_date IS NULL OR due_date >= $2 OR due_date < $4) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from,today]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务已变化，请重新读取并生成建议"});}}const q=await client.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ if(!manual&&parsed.data.some(t=>t.to!==null&&t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
+ try{const client=await pool.connect();try{await client.query("BEGIN");await client.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");if(manual){
+   const error=await validateManualMove(client,parsed.data[0],today);
+   if(error){await client.query("ROLLBACK");return res.status(409).json({error});}
+ }
+ for(const t of parsed.data.sort((a,b)=>a.id.localeCompare(b.id))){const q=await client.query("UPDATE tasks SET planned_date=$2,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT completed AND NOT in_progress AND (project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN ('paused','completed'))) AND (due_date IS NULL OR due_date >= $2 OR due_date < $4 OR $2::date IS NULL) AND planned_date IS NOT DISTINCT FROM $3 RETURNING id",[t.id,t.to,t.from,today]);if(!q.rowCount){await client.query("ROLLBACK");return res.status(409).json({error:"任务状态、截止日期或原安排已变化，请核对后重试"});}}const q=await client.query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
  const rows=(await client.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
- const dates=[...new Set(parsed.data.map(t=>t.to))].sort();
- const {days}=await planningLoads(client,p,rows,dates,today,zone.data,new Set<string>());
+ const dates=[...new Set(parsed.data.flatMap(t=>t.to===null||t.to<today?[]:[t.to]))].sort();
+ const {days}=dates.length?await planningLoads(client,p,rows,dates,today,zone.data,new Set<string>()):{days:[]};
  if(days.some(d=>d.load>d.budget)){await client.query("ROLLBACK");return res.status(409).json({error:"安排容量已不足，请重新生成建议"});}
- await client.query("COMMIT");res.json({ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
+ const task=manual?(await client.query(`SELECT ${taskColumns} FROM tasks WHERE id=$1`,[parsed.data[0].id])).rows[0]:undefined;
+ await client.query("COMMIT");res.json(manual?{task}:{ok:true});}catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}}catch(e){next(e);}
 });
 
 const secretaryInput=z.object({messages:z.array(z.object({role:z.enum(["user","assistant"]),content:z.string().trim().min(1).max(12000)})).min(1).max(24),today:scheduleDate,allowSearch:z.boolean().default(false)}).refine(v=>v.messages[v.messages.length-1].role==="user"&&v.messages.reduce((n,m)=>n+m.content.length,0)<=48000);

@@ -578,6 +578,40 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect((await request("/planning/capacity","POST",{...range,timeZone:"Invalid/Zone"})).status).toBe(400);
     });
 
+    it("validates calendar moves atomically and returns the changed task", async () => {
+      await runMigrations(pool,migrations);
+      await request("/capacity-preferences","PUT",{minutes:Array(7).fill(100),buffer:30,unknown:30});
+      const fixed=task({plannedDate:date,estimatedMinutes:50});
+      const candidate=task({plannedDate:null,estimatedMinutes:30,dueDate:date});
+      for(const t of [fixed,candidate])expect((await request("/tasks","POST",t)).status).toBe(201);
+      const move=(from:string|null,to:string|null)=>request("/planning/apply","POST",{
+        timeZone:"UTC",manualMove:{id:candidate.id,from,to},
+      });
+      expect((await move(null,date)).status).toBe(409);
+      expect((await request("/tasks/"+fixed.id,"DELETE")).status).toBe(204);
+      const scheduled=await move(null,date);
+      expect(scheduled.status).toBe(200);
+      expect(scheduled.data.task).toMatchObject({id:candidate.id,plannedDate:date,dueDate:date,completedAt:null});
+      expect((await move(null,date)).status).toBe(409);
+      expect((await move(date,null)).data.task).toMatchObject({plannedDate:null,dueDate:date,completedAt:null});
+      expect((await request("/daily-schedules?start="+date+"&end="+date)).data).toEqual({days:[]});
+      const generated=await request("/ai/daily-plan","POST",{date,useAI:false});
+      const block={kind:"task",taskId:candidate.id,title:candidate.title,start:"09:00",end:"09:30",status:"done"};
+      const plan={...generated.data,blocks:[block],unscheduled:[]};
+      expect((await request("/daily-schedules/"+date,"PUT",plan)).status).toBe(200);
+      expect((await request("/daily-schedules?start="+date+"&end="+date)).data).toEqual({days:[{date,blocks:[block]}]});
+      expect((await move(null,date)).data.error).toContain("已确认");
+      const prior=task({plannedDate:"2099-12-30",estimatedMinutes:10,waitDays:2});
+      const child=task({plannedDate:null,estimatedMinutes:10,dependsOn:[prior.id]});
+      const project={id:randomUUID(),title:"Calendar dependency",targetDate:date,tasks:[prior,child]};
+      expect((await request("/projects","POST",project)).status).toBe(201);
+      const conflicting=await request("/planning/apply","POST",{
+        timeZone:"UTC",manualMove:{id:child.id,from:null,to:date},
+      });
+      expect(conflicting.status).toBe(409);
+      expect(conflicting.data.error).toContain("前置任务");
+    });
+
     it("counts completed effort on the actual local date and preserves goal effort after pause", async () => {
       await runMigrations(pool,migrations);
       const timeZone="UTC";

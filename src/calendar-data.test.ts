@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {calendarDate,calendarTasks} from "./calendar-data";
+import {calendarDate,calendarTasks,calendarRange,footprintLevel,navigateCalendar} from "./calendar-data";
 import type {Task} from "./App";
 const task=(id:string,patch:Partial<Task>={}):Task=>({id,title:id,priority:"medium",completed:false,category:"工作",createdAt:"2026-12-01T00:00:00Z",dueDate:null,...patch});
 describe("calendar dates",()=>{
@@ -50,5 +50,23 @@ describe("calendar dates",()=>{
  expect(calendarTasks([t],dates,"actual")).toEqual([t]);
  }
  expect(calendarTasks([t],["2026-12-07"],"actual")).toEqual([]);
+ });
+});
+
+describe("calendar navigation and footprints", () => {
+ it("uses Monday-first weeks across a year boundary and local days during DST", () => {
+  expect(calendarRange("2027-01-01","week").dates).toEqual([
+   "2026-12-28","2026-12-29","2026-12-30","2026-12-31","2027-01-01","2027-01-02","2027-01-03",
+  ]);
+  expect(navigateCalendar("2026-03-28","week",1)).toBe("2026-04-04");
+  expect(navigateCalendar("2026-03-29","day",1)).toBe("2026-03-30");
+ });
+ it("clamps the selected day when navigating to a shorter month", () => {
+  expect(navigateCalendar("2028-01-31","month",1)).toBe("2028-02-29");
+  expect(navigateCalendar("2026-03-31","month",-1)).toBe("2026-02-28");
+  expect(calendarRange("2026-12-08","month")).toMatchObject({leadingDays:1});
+ });
+ it("keeps empty dates neutral and saturates the busiest dates", () => {
+  expect([0,1,2,3,9].map(footprintLevel)).toEqual([0,1,2,3,3]);
  });
 });
