@@ -1,0 +1,76 @@
+.df-theme {
+  --df-bg: #f6f6f9;
+  --df-surface: #ffffff;
+  --df-text: #191922;
+  --df-muted: #626271;
+  --df-primary: #5546e8;
+  --df-primary-hover: #4738cf;
+  --df-on-primary: #ffffff;
+  --df-accent: #5546e8;
+  --df-accent-soft: #efedff;
+  --df-divider: #e9e6f0;
+  --df-control-border: #817c92;
+  --df-danger: #a2263e;
+  --df-space-1: 4px;
+  --df-space-2: 8px;
+  --df-space-3: 12px;
+  --df-space-4: 16px;
+  --df-space-6: 24px;
+  --df-radius-control: 12px;
+  --df-radius-card: 16px;
+  --df-touch-target: 44px;
+  --df-motion-press: 140ms;
+  color-scheme: light;
+}
+
+:is(.df-theme[data-theme="dark"], .df-theme:not([data-theme])) {
+  --df-dark-bg: #14141c;
+  --df-dark-surface: #22222f;
+  --df-dark-text: #edeaf5;
+  --df-dark-muted: #b9b3c8;
+  --df-dark-primary: #6654d6;
+  --df-dark-primary-hover: #715ce7;
+  --df-dark-accent: #b4a6ff;
+  --df-dark-accent-soft: #302947;
+  --df-dark-divider: #353442;
+  --df-dark-control-border: #827c98;
+  --df-dark-danger: #ff9ea9;
+}
+
+.df-theme[data-theme="dark"] {
+  --df-bg: var(--df-dark-bg);
+  --df-surface: var(--df-dark-surface);
+  --df-text: var(--df-dark-text);
+  --df-muted: var(--df-dark-muted);
+  --df-primary: var(--df-dark-primary);
+  --df-primary-hover: var(--df-dark-primary-hover);
+  --df-accent: var(--df-dark-accent);
+  --df-accent-soft: var(--df-dark-accent-soft);
+  --df-divider: var(--df-dark-divider);
+  --df-control-border: var(--df-dark-control-border);
+  --df-danger: var(--df-dark-danger);
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  .df-theme:not([data-theme]) {
+    --df-bg: var(--df-dark-bg);
+    --df-surface: var(--df-dark-surface);
+    --df-text: var(--df-dark-text);
+    --df-muted: var(--df-dark-muted);
+    --df-primary: var(--df-dark-primary);
+    --df-primary-hover: var(--df-dark-primary-hover);
+    --df-accent: var(--df-dark-accent);
+    --df-accent-soft: var(--df-dark-accent-soft);
+    --df-divider: var(--df-dark-divider);
+    --df-control-border: var(--df-dark-control-border);
+    --df-danger: var(--df-dark-danger);
+    color-scheme: dark;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .df-theme {
+    --df-motion-press: 0ms;
+  }
+}

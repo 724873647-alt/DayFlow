@@ -1,0 +1,47 @@
+.auth-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--df-space-6);
+  background: var(--df-bg);
+}
+
+.auth-card {
+  width: min(100%, 380px);
+  background: var(--df-surface);
+  color: var(--df-text);
+  border: 1px solid var(--df-divider);
+  border-radius: var(--df-radius-card);
+  padding: var(--df-space-6);
+}
+
+.auth-card h1 {
+  color: var(--df-accent);
+}
+
+.auth-card > p:not([role]) {
+  color: var(--df-muted);
+}
+
+.auth-card [role="alert"] {
+  color: var(--df-danger);
+  overflow-wrap: anywhere;
+}
+
+.auth-card form,
+.auth-card label:not(.auth-check) {
+  display: grid;
+  gap: var(--df-space-2);
+}
+
+.auth-card form {
+  gap: var(--df-space-4);
+}
+
+.auth-check {
+  display: flex;
+  align-items: center;
+  min-height: var(--df-touch-target);
+  gap: var(--df-space-2);
+  accent-color: var(--df-primary);
+}
