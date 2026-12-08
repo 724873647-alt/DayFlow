@@ -1,13 +1,14 @@
 import { calendarDate, calendarTasks, type CalendarView } from "./calendar-data";
 import { selectTasks } from "./task-list";
 import { FlexibleGoals } from "./FlexibleGoals";
+import { TodayWorkspace } from "./TodayWorkspace";
 import { ProjectsView } from "./ProjectsView";
 import { CategoryOptions, ClassificationFields, TaxonomyManager, createTag, emptyTaxonomy, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { LogoutButton } from "./AuthGate";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Check, CheckCircle2, Circle, Command, Mic, Square, PanelLeft, Plus, Search, Send, Sparkles, X } from "lucide-react";
 
-import { pages, QuickCreate, readDevicePreference, useWorkspacePage, WorkspaceDialog, WorkspaceLinks, writeDevicePreference } from "./WorkspaceNavigation";
+import { pages, QuickCreate, readDevicePreference, useWorkspacePage, type Page, WorkspaceDialog, WorkspaceLinks, writeDevicePreference } from "./WorkspaceNavigation";
 
 export type Task = TaskClassification & { id:string; title:string; dueDate:string|null; priority:"low"|"medium"|"high"; completed:boolean; category:string; createdAt:string; estimatedMinutes?:number|null; actualMinutes?:number|null; completedAt?:string|null; plannedDate?:string|null; inProgress?:boolean; projectId?:string|null; deletedWithProject?:boolean };
 const API = import.meta.env.PROD ? "/api" : (import.meta.env.VITE_API_URL || "http://localhost:3001/api");
@@ -20,7 +21,7 @@ const starter: Task[] = [
 
 function validMinutes(v:number|null|undefined){return v==null||(Number.isInteger(v)&&v>=1&&v<=10080)}
 export default function App(){
- const [tab,setTab]=useWorkspacePage();
+ const [tab,navigate]=useWorkspacePage();
  const [collapsed,setCollapsed]=useState(()=>readDevicePreference("sidebar-collapsed")==="true");
  const [theme,setTheme]=useState(()=>{
   const saved=readDevicePreference("theme");
@@ -28,12 +29,17 @@ export default function App(){
  });
  const main=useRef<HTMLElement>(null);
  const lastTab=useRef(tab);
+ const todayScroll=useRef(0);
  useLayoutEffect(()=>{
   if(lastTab.current===tab)return;
   lastTab.current=tab;
-  window.scrollTo(0,0);
+  window.scrollTo(0,tab==="today"?todayScroll.current:0);
   if(!document.querySelector("dialog[open], [aria-modal=true]"))main.current?.focus({preventScroll:true});
  },[tab]);
+ function setTab(next:Page){
+  if(tab==="today"&&next!==tab)todayScroll.current=window.scrollY;
+  navigate(next);
+ }
  function selectTheme(next:string){
   setTheme(next);
   writeDevicePreference("theme",next);
@@ -45,6 +51,8 @@ export default function App(){
   writeDevicePreference("sidebar-collapsed",String(!collapsed));
  }
  const [tasks,setTasks]=useState<Task[]>([]);
+ const taskWrites=useRef({pending:0,version:0});
+ const [todayGoalRevision,setTodayGoalRevision]=useState(0);
  const [online,setOnline]=useState(false);
  const [draft,setDraft]=useState("");
  const [priority,setPriority]=useState<Task["priority"]>("medium");
@@ -133,13 +141,14 @@ export default function App(){
   let active=true;
   let pending=false;
   async function refresh(){
-   if(!active||pending||document.visibilityState!=="visible")return;
+   if(!active||pending||taskWrites.current.pending||document.visibilityState!=="visible")return;
    pending=true;
+   const version=taskWrites.current.version;
    try{
     const response=await fetch(API+"/tasks");
     if(!response.ok)throw Error();
     const data=await response.json();
-    if(active){setTasks(data.tasks);setGoalVersion(v=>v+1);}
+    if(active&&version===taskWrites.current.version){setTasks(data.tasks);setGoalVersion(v=>v+1);}
    }catch{if(active)setNotice("同步失败，请稍后刷新");}
    finally{pending=false;}
   }
@@ -151,9 +160,35 @@ export default function App(){
  const pending=tasks.filter(t=>!t.completed);
  const progress=tasks.length?Math.round(done/tasks.length*100):0;
  const [taskScope,setTaskScope]=useState<"all"|"today"|"unscheduled">("all");
- const todayForTasks=localDay(new Date());
+ const [todayForTasks,setTodayForTasks]=useState(()=>localDay(new Date()));
+ useEffect(()=>{
+  let timer:number;
+  function updateDay(){
+   window.clearTimeout(timer);
+   const now=new Date();
+   setTodayForTasks(localDay(now));
+   const midnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+   timer=window.setTimeout(updateDay,midnight.getTime()-now.getTime());
+  }
+  updateDay();
+  document.addEventListener("visibilitychange",updateDay);
+  return ()=>{window.clearTimeout(timer);document.removeEventListener("visibilitychange",updateDay);};
+ },[]);
  const visible=useMemo(()=>selectTasks(tasks,query,categoryFilter,tagFilter,todayForTasks,taskScope),[tasks,query,categoryFilter,tagFilter,todayForTasks,taskScope]);
- async function patchTask(id:string,patch:Record<string,unknown>){const r=await fetch(API+"/lightweight-tasks/"+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(patch)});const d=await r.json();if(!r.ok)throw Error(d.error||"保存失败");setTasks(old=>old.map(t=>t.id===id?d.task:t));}
+ async function patchTask(id:string,patch:Record<string,unknown>):Promise<Task>{
+  taskWrites.current.pending++;
+  taskWrites.current.version++;
+  try {
+   const response=await fetch(API+"/lightweight-tasks/"+id,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(patch)});
+   const data=await response.json();
+   if(!response.ok)throw Error(data.error||"保存失败");
+   const updated:Task=data.task;
+   setTasks(old=>old.map(task=>task.id===id?updated:task));
+   return updated;
+  } finally {
+   taskWrites.current.pending--;
+  }
+ }
  async function addTask(){const title=draft.trim();if(!title||creating||tagPending)return;setCreateError("");const minutes=newMinutes===""?null:Number(newMinutes);if(minutes!==null&&(!Number.isInteger(minutes)||minutes<1||minutes>10080)){setNotice("预计耗时须为1至10080分钟");return;}if(kind==="flexible"){if(!online||!Number.isInteger(Number(target))||Number(target)<1||Number(target)>1000)return;setCreating(true);try{const r=await fetch(API+"/flexible-goals",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...newClassification,id:crypto.randomUUID(),title,cycle,targetCount:Number(target),repeat:repeatGoal,estimatedMinutes:minutes,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});if(!r.ok)throw Error();setGoalVersion(v=>v+1);setNewClassification({});setDraft("");setNewMinutes("");setNewPlanned("");setNewDue("");setShowAdd(false);setTab("goals");}catch{setNotice("灵活任务创建失败，请检查后重试");}finally{setCreating(false);}return;}let task:Task={...newClassification,id:crypto.randomUUID(),title,dueDate:newDue||null,plannedDate:newPlanned||null,estimatedMinutes:minutes,priority,completed:false,category:"收件箱",createdAt:new Date().toISOString()};if(online){setCreating(true);try{const r=await fetch(API+"/tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(task)});const result=await r.json();if(!r.ok)throw Error(result.error||"创建失败，请重试");task=result.task;}catch(error){setCreateError(error instanceof Error?error.message:"创建失败，请重试");return;}finally{setCreating(false);}}setTasks(old=>[task,...old]);setNewClassification({});setDraft("");setNewPlanned("");setNewDue("");setNewMinutes("");setShowAdd(false);}
  async function toggle(id:string){const t=tasks.find(t=>t.id===id);if(!t)return;if(online){try{await patchTask(id,{status:t.completed?"pending":"done"});}catch{setNotice("任务状态保存失败");}}else setTasks(old=>old.map(x=>x.id===id?{...x,completed:!x.completed,inProgress:false}:x));}
  async function remove(id:string){if(online){try{const r=await fetch(API+"/tasks/"+id,{method:"DELETE"});if(!r.ok)throw Error();}catch{setNotice("删除失败");return;}}setTasks(old=>old.filter(t=>t.id!==id));}
@@ -173,8 +208,6 @@ export default function App(){
  const validBatch=selectedBatch.length>0&&selectedBatch.every(t=>t.title.trim()&&t.category.trim()&&validMinutes(t.estimatedMinutes));
  async function confirmBatch(){if(!validBatch||saving||busy||!online)return;setSaving(true);const next:Task[]=selectedBatch.map(({selected,...t})=>({...t,title:t.title.trim(),category:t.category.trim(),id:crypto.randomUUID(),completed:false,createdAt:new Date().toISOString()}));try{const r=await fetch(API+"/tasks/batch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tasks:next})});if(!r.ok)throw Error();const result=await r.json();setTasks(prev=>[...result.tasks,...prev]);void loadTaxonomy();setBatch([]);setAiText("");setAiReply("已保存 "+next.length+" 项任务。");setTab("tasks");}catch{setBatch([]);setAiReply("未能确认批量保存结果，请刷新任务列表核对后再试。");}finally{setSaving(false)}}
  async function saveProject(){if(!online||busy||saving||!projectTitle.trim()||!conversation.length||!validBatch||missingPrerequisites)return;if(!window.confirm("保存当前对话、调查来源及所选任务为项目？"))return;setSaving(true);try{const id=crypto.randomUUID();const ids=batch.map(()=>crypto.randomUUID());const next=batch.flatMap((t,i)=>t.selected?[{...t,id:ids[i],dependsOn:(t.dependsOn??[]).map(n=>ids[n-1]),waitDays:t.waitDays??0,completed:false,createdAt:new Date().toISOString()}]:[]);const r=await fetch(API+"/projects",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,title:projectTitle.trim(),goal:conversation.find(m=>m.role==="user")?.content||projectTitle,targetDate:projectTarget||null,conversation,sources,tasks:next})});if(!r.ok)throw Error((await r.json()).error||"保存失败");setTasks(old=>[...next,...old]);void fetch(API+"/tasks").then(response=>response.ok?response.json():null).then(data=>{if(data){const projectTasks=new Map<string,Task>((data.tasks as Task[]).map(task=>[task.id,task]));setTasks(old=>old.map(task=>next.some(created=>created.id===task.id)?projectTasks.get(task.id)??task:task));}}).catch(()=>{});void loadTaxonomy();setBatch([]);setConversation([]);setSources([]);setProjectTitle("");setProjectTarget("");setAiReply("项目已保存");setAssistant(false);setTab("goals");}catch(e){setAiReply(String(e)+"。请先核对项目列表，避免重复创建。");}finally{setSaving(false);}}
- const plannedToday=calendarTasks(tasks,[todayForTasks],"plan");
- const completedToday=calendarTasks(tasks,[todayForTasks],"actual");
  const goalsProps={api:API,online,taxonomy,tagPending,onCreateTag:addTag};
  return <div className="app-shell" data-sidebar-collapsed={collapsed}>
   <a className="skip-link" href="#workspace-main" onClick={event=>{event.preventDefault();main.current?.focus();}}>跳至主内容</a>
@@ -191,26 +224,17 @@ export default function App(){
    </header>
    <div className="content">
    {notice&&<div className="notice" role="status">{notice}<button onClick={()=>setNotice("")} aria-label="关闭提示"><X size={15}/></button></div>}
-   {tab==="today"&&<section>
-    <h1>今日</h1>
-    <p><time dateTime={todayForTasks}>{todayForTasks}</time></p>
-    <div className="day-detail">
-     <h2>今日计划</h2>
-     <p>已完成 {plannedToday.filter(task=>task.completed).length} / {plannedToday.length} 项</p>
-     {plannedToday.length>0?<ul className="today-tasks">{plannedToday.map(task=><li key={task.id}>
-      <button className="text-button" onClick={()=>setEditing(task)}>{task.title}</button>
-      {task.completed&&<small>已完成</small>}
-     </li>)}</ul>:<p>今天还没有安排任务。</p>}
-     <button className="text-button" onClick={()=>setTab("calendar")}>查看日历</button>
-    </div>
-    <details><summary>今日实际完成 · {completedToday.length} 项</summary>
-     {completedToday.length>0?<ul>{completedToday.map(task=><li key={task.id}>{task.title}</li>)}</ul>:<p>暂无完成记录。</p>}
-    </details>
-   </section>}
+   <div hidden={tab!=="today"}>
+    <TodayWorkspace tasks={online?tasks:[]} date={todayForTasks} online={online} onEdit={setEditing}
+     onPatch={patchTask} onCalendar={()=>setTab("calendar")}
+     goals={<CurrentGoals key={`${goalVersion}:${todayGoalRevision}:${todayForTasks}`} {...goalsProps} date={todayForTasks} todayView/>}
+     suggestions={<DailyPlan online={online}/>}/>
+   </div>
    {tab==="calendar"&&<LightPlan goalVersion={goalVersion} tasks={tasks} online={online} onChange={patchTask} onDelete={remove} onEdit={setEditing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks}/>}
    {tab==="goals"&&<>
     <ProjectsView createRequest={projectCreateRequest} onCreateRequestHandled={()=>setProjectCreateRequest(0)} api={API} online={online} tasks={tasks} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks} onEditTask={setEditing} renderPlan={(id,target)=><ProjectDatePreview key={id+":"+target} id={id} target={target} onReload={reloadTasks}/>}/>
-    {online&&<CurrentGoals key={goalVersion} {...goalsProps} date={todayForTasks}/>}
+    {online&&<CurrentGoals key={goalVersion} {...goalsProps} date={todayForTasks}
+     onChanged={()=>setTodayGoalRevision(v=>v+1)}/>}
    </>}
    {tab==="more"&&<section>
     <h1>更多</h1>
@@ -243,7 +267,7 @@ export default function App(){
     {(categoryFilter||tagFilter)&&<button className="text-button" onClick={()=>{setCategoryFilter("");setTagFilter("");}}>清除筛选</button>}
    </div></details>}
    {online&&taxonomyError&&<p role="alert">{taxonomyError} <button className="text-button" onClick={()=>void loadTaxonomy()}>重试</button></p>}
-   <div className="toolbar" role="group" aria-label="任务范围">{(["all","today","unscheduled"] as const).map(scope=><button key={scope} aria-pressed={taskScope===scope} className={taskScope===scope?"primary-button":"text-button"} onClick={()=>setTaskScope(scope)}>{scope==="all"?"全部":scope==="today"?"今日":"待安排"}</button>)}</div><div className="task-list card-list"><h3>未完成 · {visible.filter(t=>!t.completed).length}</h3>{visible.filter(t=>!t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={date=>patchTask(t.id,{plannedDate:date})}/>)}{!visible.some(t=>!t.completed)&&<Empty text="没有符合条件的未完成任务。"/>}</div>{visible.some(t=>t.completed)&&<details className="task-filter-panel" open={query.trim()||categoryFilter||tagFilter?true:undefined}><summary>已完成 · {visible.filter(t=>t.completed).length}</summary><div className="task-list card-list">{visible.filter(t=>t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={date=>patchTask(t.id,{plannedDate:date})}/>)}</div></details>}</>}
+   <div className="toolbar" role="group" aria-label="任务范围">{(["all","today","unscheduled"] as const).map(scope=><button key={scope} aria-pressed={taskScope===scope} className={taskScope===scope?"primary-button":"text-button"} onClick={()=>setTaskScope(scope)}>{scope==="all"?"全部":scope==="today"?"今日":"待安排"}</button>)}</div><div className="task-list card-list"><h3>未完成 · {visible.filter(t=>!t.completed).length}</h3>{visible.filter(t=>!t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={async date=>{await patchTask(t.id,{plannedDate:date});}}/>)}{!visible.some(t=>!t.completed)&&<Empty text="没有符合条件的未完成任务。"/>}</div>{visible.some(t=>t.completed)&&<details className="task-filter-panel" open={query.trim()||categoryFilter||tagFilter?true:undefined}><summary>已完成 · {visible.filter(t=>t.completed).length}</summary><div className="task-list card-list">{visible.filter(t=>t.completed).map(t=><TaskRow key={t.id} task={{...t,category:taxonomy.categories.find(c=>c.id===t.categoryId)?.name??t.category}} tags={taxonomy.tags.filter(tag=>t.tagIds?.includes(tag.id))} onToggle={toggle} onDelete={remove} onEdit={()=>setEditing(t)} online={online} onSchedule={async date=>{await patchTask(t.id,{plannedDate:date});}}/>)}</div></details>}</>}
    {tab==="more"&&<details><summary>任务总结</summary><div className="summary-card"><div><span>任务完成率</span><h2>{progress}%</h2><p>已完成 {done} 项任务，共有 {tasks.length} 项任务记录。</p></div><div className="summary-bar"><span style={{width:progress+"%"}}/></div></div><div className="insight-grid"><div className="mini-card"><span>已完成</span><b>{done}<small> 项</small></b></div><div className="mini-card"><span>待处理</span><b>{pending.length}<small> 项</small></b></div><div className="mini-card"><span>总任务</span><b>{tasks.length}<small> 项</small></b></div></div><div className="reflection"><Sparkles size={18}/><div><b>给今天的自己一句话</b><p>完成比完美更重要。为已经付出的努力点个赞。</p></div></div></details>}
   </div></main>
   <QuickCreate manual={openManual} smart={openSmart} menu={()=>setShowCreateMenu(true)}/>
@@ -368,7 +392,7 @@ export function DailyPlan({online}:{online:boolean}){
  const d=await r.json();if(!r.ok)throw Error(d.error||"生成失败");setPlan(d);
  }catch(e){setError(e instanceof Error?e.message:"生成失败，请重试");}finally{setBusy(false);}
  }
- return <section className="section"><div className="mini-card"><h3>智能每日计划</h3><p>根据已保存的时间偏好和未完成任务生成草稿，不会自动保存。</p><label>计划日期 <input type="date" value={date} disabled={busy} onChange={e=>{if(plan&&!saved&&!window.confirm("放弃当前草稿？"))return;setDate(e.target.value);setProposal(null);setPlan(null);setSaved(false);setError("");}}/></label>{past&&<p role="alert">历史日期仅可查看已保存计划。</p>}<div style={{display:"flex",flexWrap:"wrap",gap:8,margin:"12px 0"}}><button className="primary-button" disabled={busy||!online||!date||past} onClick={()=>generate(true)}><Sparkles size={16}/> AI 生成计划</button><button className="text-button" disabled={busy||!online||!date||past} onClick={()=>generate(false)}>基础规则生成（不调用 AI）</button><button className="text-button" disabled={busy||!online||!date} onClick={()=>{if(!plan||saved||window.confirm("放弃当前草稿？"))void load();}}>读取已保存计划</button></div>{busy&&<p role="status">正在生成计划，请稍候…</p>}{!online&&<p>数据库未连接，暂不能生成。</p>}{error&&<p role="alert">{error}</p>}{plan&&<div><h3>{plan.date} · {saved?"已保存计划":"未保存草稿"}</h3><p>{plan.reason}</p>{!plan.configured&&<p>尚未保存时间偏好，本次使用建议默认值。</p>}{!plan.workday&&<p>所选日期为非工作日，默认不安排任务。</p>}{saved&&date===today&&<div><h3>动态调整剩余计划</h3><label>临时事务占用分钟 <input type="number" min={0} max={720} value={delay} onChange={e=>{setDelay(Number(e.target.value));setProposal(null);}}/></label><button className="text-button" disabled={busy||!Number.isInteger(delay)||delay<0||delay>720} onClick={()=>adjust(false)}>免费规则调整</button><button className="primary-button" disabled={busy||!Number.isInteger(delay)||delay<0||delay>720} onClick={()=>adjust(true)}>AI 调整</button></div>}{proposal&&<div style={{border:"1px solid #94a3b8",padding:12}}><h3>调整方案对比</h3><p>{proposal.reason}</p><p>原计划 {plan.used} 分钟 / {plan.blocks.length} 段；调整后 {proposal.used} 分钟 / {proposal.blocks.length} 段</p><h4>调整后日程</h4>{proposal.blocks.map((b,i)=><p key={i}>{b.start}–{b.end} {b.title}</p>)}<h4>未安排任务</h4>{proposal.unscheduled.map(t=><p key={t.id}>{t.title} · {t.minutes} 分钟</p>)}<button className="primary-button" onClick={()=>{setPlan(proposal);setSaved(false);setProposal(null);}}>接受调整草稿</button><button className="text-button" onClick={()=>setProposal(null)}>保留原计划</button></div>}<PlanTimeline key={plan.date} plan={plan} editable={!past&&!busy&&!proposal} onEdit={p=>{setPlan(p);setSaved(false);}}/>{!past&&<button className="primary-button" disabled={busy||saved} onClick={save}>确认保存计划</button>}<button className="text-button" onClick={()=>{if(saved||window.confirm("放弃未保存草稿？"))setPlan(null);}}>关闭计划</button></div>}</div></section>;
+ return <section className="section"><div className="mini-card"><h3>智能每日计划</h3><p>根据已保存的时间偏好和未完成任务生成草稿，不会自动保存。</p><label>计划日期 <input type="date" value={date} disabled={busy} onChange={e=>{if(plan&&!saved&&!window.confirm("放弃当前草稿？"))return;setDate(e.target.value);setProposal(null);setPlan(null);setSaved(false);setError("");}}/></label>{past&&<p role="alert">历史日期仅可查看已保存计划。</p>}<div style={{display:"flex",flexWrap:"wrap",gap:8,margin:"12px 0"}}><button className="primary-button" disabled={busy||!online||!date||past} onClick={()=>generate(true)}><Sparkles size={16}/> AI 生成计划</button><button className="text-button" disabled={busy||!online||!date||past} onClick={()=>generate(false)}>基础规则生成（不调用 AI）</button><button className="text-button" disabled={busy||!online||!date} onClick={()=>{if(!plan||saved||window.confirm("放弃当前草稿？"))void load();}}>读取已保存计划</button></div>{busy&&<p role="status">正在处理计划，请稍候…</p>}{!online&&<p>数据库未连接，暂不能生成。</p>}{error&&<p role="alert">{error}</p>}{plan&&<div><h3>{plan.date} · {saved?"已保存计划":"未保存草稿"}</h3><p>{plan.reason}</p>{!plan.configured&&<p>尚未保存时间偏好，本次使用建议默认值。</p>}{!plan.workday&&<p>所选日期为非工作日，默认不安排任务。</p>}{saved&&date===today&&<div><h3>动态调整剩余计划</h3><label>临时事务占用分钟 <input type="number" min={0} max={720} value={delay} onChange={e=>{setDelay(Number(e.target.value));setProposal(null);}}/></label><button className="text-button" disabled={busy||!Number.isInteger(delay)||delay<0||delay>720} onClick={()=>adjust(false)}>免费规则调整</button><button className="primary-button" disabled={busy||!Number.isInteger(delay)||delay<0||delay>720} onClick={()=>adjust(true)}>AI 调整</button></div>}{proposal&&<div style={{border:"1px solid #94a3b8",padding:12}}><h3>调整方案对比</h3><p>{proposal.reason}</p><p>原计划 {plan.used} 分钟 / {plan.blocks.length} 段；调整后 {proposal.used} 分钟 / {proposal.blocks.length} 段</p><h4>调整后日程</h4>{proposal.blocks.map((b,i)=><p key={i}>{b.start}–{b.end} {b.title}</p>)}<h4>未安排任务</h4>{proposal.unscheduled.map(t=><p key={t.id}>{t.title} · {t.minutes} 分钟</p>)}<button className="primary-button" onClick={()=>{setPlan(proposal);setSaved(false);setProposal(null);}}>接受调整草稿</button><button className="text-button" onClick={()=>setProposal(null)}>保留原计划</button></div>}<PlanTimeline key={plan.date} plan={plan} editable={!past&&!busy&&!proposal} onEdit={p=>{setPlan(p);setSaved(false);}}/>{!past&&<button className="primary-button" disabled={busy||saved} onClick={save}>确认保存计划</button>}<button className="text-button" onClick={()=>{if(saved||window.confirm("放弃未保存草稿？"))setPlan(null);}}>关闭计划</button></div>}</div></section>;
 }
 
 function PlanTimeline({plan,editable,onEdit}:{plan:PlanDraft;editable:boolean;onEdit:(p:PlanDraft)=>void}){
@@ -428,17 +452,18 @@ function CapacitySettings(){
  async function save(){setBusy(true);try{const r=await fetch(API+"/capacity-preferences",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(!r.ok)throw Error();setMessage("设置已保存");}catch{setMessage("保存失败");}finally{setBusy(false);}}
  return <section><h1>我的计划偏好</h1><p>容量仅供参考，不限制人工安排。</p><fieldset disabled={busy} style={{display:"grid",gap:12,border:0,padding:0}}>{["一","二","三","四","五","六","日"].map((d,i)=><label key={d}>星期{d}可用分钟 <input type="number" min={0} max={1440} value={p.minutes[i]} onChange={e=>setP({...p,minutes:p.minutes.map((n,j)=>i===j?Number(e.target.value):n)})}/></label>)}<label>自由时间比例 % <input type="number" min={0} max={90} value={p.buffer} onChange={e=>setP({...p,buffer:Number(e.target.value)})}/></label><label>未估时任务参考分钟 <input type="number" min={1} max={480} value={p.unknown} onChange={e=>setP({...p,unknown:Number(e.target.value)})}/></label><button className="primary-button" disabled={!valid||busy} onClick={save}>保存设置</button></fieldset><p role="status">{message}</p></section>;
 }
-function CurrentGoals(props: Omit<Parameters<typeof FlexibleGoals>[0],"unknown"|"onChanged">){
+function CurrentGoals({onChanged=()=>{},...props}: Omit<Parameters<typeof FlexibleGoals>[0],"unknown"|"onChanged">&{onChanged?:()=>void}){
  const [unknown,setUnknown]=useState(defaultCapacity.unknown);
  useEffect(()=>{
   const controller=new AbortController();
+  if(!props.online)return;
   fetch(API+"/capacity-preferences",{signal:controller.signal}).then(r=>r.ok?r.json():null)
    .then(data=>{if(data&&!controller.signal.aborted)setUnknown(data.preferences.unknown);}).catch(()=>{});
   return ()=>controller.abort();
- },[]);
- return <FlexibleGoals {...props} unknown={unknown} onChanged={()=>{}}/>;
+ },[props.online]);
+ return <FlexibleGoals {...props} unknown={unknown} onChanged={onChanged}/>;
 }
-function LightPlan({tasks,online,onChange,onReload,onEdit,onDelete,goalVersion,taxonomy,tagPending,onCreateTag}:{goalVersion:number;taxonomy:Taxonomy;tagPending:boolean;onCreateTag:(name:string)=>Promise<Tag>;tasks:Task[];online:boolean;onChange:(id:string,patch:Record<string,unknown>)=>Promise<void>;onReload:()=>Promise<void>;onEdit:(t:Task)=>void;onDelete:(id:string)=>Promise<void>}){
+function LightPlan({tasks,online,onChange,onReload,onEdit,onDelete,goalVersion,taxonomy,tagPending,onCreateTag}:{goalVersion:number;taxonomy:Taxonomy;tagPending:boolean;onCreateTag:(name:string)=>Promise<Tag>;tasks:Task[];online:boolean;onChange:(id:string,patch:Record<string,unknown>)=>Promise<Task>;onReload:()=>Promise<void>;onEdit:(t:Task)=>void;onDelete:(id:string)=>Promise<void>}){
  const [calendarView,setCalendarView]=useState<CalendarView>("plan");
  const [mode,setMode]=useState<"week"|"month"|"today">("week"),[anchor,setAnchor]=useState(()=>localDay(new Date())),[p,setP]=useState(defaultCapacity),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
  useEffect(()=>{fetch(API+"/capacity-preferences").then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>setP(d.preferences)).catch(()=>setMessage("容量读取失败，暂显示默认参考值"));},[]);

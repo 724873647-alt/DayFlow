@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { WorkspaceDialog } from "./WorkspaceNavigation";
+import { useEffect, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
+import { readDevicePreference, WorkspaceDialog, writeDevicePreference } from "./WorkspaceNavigation";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 
 const cycles = { day: "每日", week: "每周", month: "每月" };
@@ -11,15 +12,18 @@ type GoalConfig = TaskClassification & {
 type Goal = GoalConfig & { completedCount: number; periodStart: string; canRecord: boolean };
 type History = { periodStart: string; completedCount: number; targetCount: number | null; cycle: Cycle | null };
 
-export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged }: {
+export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged, todayView }: {
   api: string; online: boolean; date: string; unknown: number; taxonomy: Taxonomy; tagPending: boolean;
-  onCreateTag: (name: string) => Promise<Tag>; onChanged: () => void;
+  onCreateTag: (name: string) => Promise<Tag>; onChanged: () => void; todayView?: boolean;
 }) {
   const [goals, setGoals] = useState<Goal[]>([]);
   const [editing, setEditing] = useState<GoalConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [activity, setActivity] = useState<{ id: string; count: number; achievement: boolean }>();
+  const achievements = useRef(new Set<string>());
+  const locked = useRef(false);
   const [history, setHistory] = useState<{ id: string; rows: History[] } | null>(null);
   const base = api + "/flexible-goals";
 
@@ -42,12 +46,13 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
   }, [base, online, date]);
 
   async function run(operation: () => Promise<void>) {
-    if (busy) return;
+    if (locked.current) return;
+    locked.current = true;
     setBusy(true);
     setError("");
     try { await operation(); }
     catch (cause) { setError(cause instanceof Error ? cause.message : "操作失败"); }
-    finally { setBusy(false); }
+    finally { locked.current = false; setBusy(false); }
   }
 
   async function patch(id: string, body: object) {
@@ -65,15 +70,27 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     const response = await send().catch(() => send());
     const data = await read(response);
     setGoals(current => current.map(item => item.id === goal.id ? { ...item, completedCount: data.completedCount } : item));
+    if (todayView) {
+      const key = `goal-achieved:${goal.id}`;
+      const stamp = goal.periodStart;
+      const achievement = delta === 1 && goal.completedCount < goal.targetCount && data.completedCount === goal.targetCount &&
+        readDevicePreference(key) !== stamp && !achievements.current.has(key + stamp);
+      if (achievement) {
+        achievements.current.add(key + stamp);
+        writeDevicePreference(key, stamp);
+      }
+      setActivity(delta === 1 ? { id: goal.id, count: data.completedCount, achievement } : undefined);
+      setNotice(achievement ? `${goal.title} · 本期目标已达成` : `${goal.title} · 已${delta === 1 ? "记录" : "撤销"}一次`);
+    }
     setHistory(null);
     onChanged();
   }
 
   if (!online) return null;
-  return <section className="flexible-section">
+  return <section className={"flexible-section" + (todayView ? " today-goals today-card" : "")}>
     <h2>灵活目标</h2>
     {error && <p role="alert">{error}</p>}
-    {notice && <p role="status">{notice}</p>}
+    <div role="status">{notice}</div>
     {!goals.length && <p className="muted">暂无灵活目标，可通过新建任务添加。</p>}
     {goals.map(goal => <div key={goal.id} className="flexible-card">
       <strong>{goal.title}</strong>
@@ -83,7 +100,13 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
         {taxonomy.categories.filter(category => !category.isInbox && category.id === goal.categoryId).map(category => <small key={category.id}>{category.name}</small>)}
         {taxonomy.tags.filter(tag => goal.tagIds?.includes(tag.id)).map(tag => <small key={tag.id}>{tag.name}</small>)}
       </div>
-      <progress aria-label="目标进度" style={{ width: "100%" }} max={goal.targetCount} value={Math.min(goal.targetCount, goal.completedCount)}/>
+      {todayView ? <>
+        <GoalEnergy goal={goal} animate={activity?.id === goal.id && activity.count === goal.completedCount}/>
+        {goal.completedCount >= goal.targetCount && <span className="today-achievement"
+          data-celebrated={activity?.id === goal.id && activity.achievement}>
+          <Sparkles size={16} aria-hidden="true"/> 已达标{goal.completedCount > goal.targetCount && ` · 超额 ${goal.completedCount - goal.targetCount} 次`}
+        </span>}
+      </> : <progress aria-label="目标进度" style={{ width: "100%" }} max={goal.targetCount} value={Math.min(goal.targetCount, goal.completedCount)}/>}
       <div className="project-actions">
         <button className="primary-button" disabled={busy || !goal.canRecord} onClick={() => void run(() => progress(goal, 1))}>完成一次</button>
         <button className="text-button" disabled={busy || !goal.canRecord || goal.completedCount === 0}
@@ -131,6 +154,18 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
         await load();
       }}/>}
   </section>;
+}
+
+function GoalEnergy({ goal, animate }: { goal: Goal; animate: boolean }) {
+  const cells = Math.min(12, goal.targetCount);
+  const filled = Math.min(goal.completedCount, goal.targetCount) / goal.targetCount * cells;
+  return <div className="today-energy" aria-hidden="true">
+    {Array.from({ length: cells }, (_, index) => {
+      const fill = Math.max(0, Math.min(1, filled - index));
+      return <span key={index} data-lit={animate && index === Math.ceil(filled) - 1}
+        style={{ "--energy-fill": `${fill * 100}%` } as React.CSSProperties}/>;
+    })}
+  </div>;
 }
 
 function GoalEditor({ goal, taxonomy, tagPending, onCreateTag, onClose, onSave }: {
