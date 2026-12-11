@@ -1,3 +1,5 @@
+import { TaskActions } from "./TaskActions";
+import { TaskPriority, dateConflict, conflictMessage } from "./TaskPriority";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, GripVertical } from "lucide-react";
 import type { Task } from "./App";
@@ -58,7 +60,7 @@ export function CalendarWorkspace({
   const [calendarView, setCalendarView] = useState<CalendarView>("plan");
   const [mode, setMode] = useState<CalendarPeriod>("week");
   const [anchor, setAnchor] = useState(today);
-  const [showDatePanel, setShowDatePanel] = useState(true);
+  const [showDatePanel, setShowDatePanel] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -262,6 +264,10 @@ export function CalendarWorkspace({
       return;
     }
     const onError = schedule ? setScheduleError : setMessage;
+    if (to && action !== "undo" && dateConflict(to, task.dueDate)) {
+      onError(conflictMessage);
+      return;
+    }
     if (to && to < today && action !== "undo") {
       onError("不能安排到过去日期，原计划已保留");
       return;
@@ -314,7 +320,7 @@ export function CalendarWorkspace({
         <button type="button" className="text-button calendar-task-title" disabled={busy}
           data-completed={task.completed} onClick={() => onEdit(task)}>{task.title}</button>
         <div>
-          {plan && <small>{["高优先级", "中优先级", "低优先级"][priority[task.priority]]}</small>}
+          {plan && <TaskPriority priority={task.priority} />}
           {plan && task.inProgress && <small>进行中</small>}
           {plan && task.plannedDate && !dates.includes(task.plannedDate) && <small>计划 {task.plannedDate}</small>}
           {plan && task.dueDate && <small>截止 {task.dueDate.slice(0, 10)}</small>}
@@ -331,16 +337,13 @@ export function CalendarWorkspace({
           event.dataTransfer.effectAllowed = "move";
           setDragging(task);
         }} onDragEnd={finishDrag}><GripVertical size={16} aria-hidden="true" /><CalendarDays size={17} aria-hidden="true" /></button>}
-      <details className="task-row-actions">
-        <summary aria-label={"任务操作 " + task.title}>⋯</summary>
-        <div className="task-row-menu">
+      <TaskActions title={task.title}>
           <button type="button" className="text-button" disabled={busy} onClick={() => onEdit(task)}>编辑</button>
           <button type="button" className="text-button" disabled={!online || busy} onClick={() => {
             if (!window.confirm("确认移至已删除任务「" + task.title + "」？")) return;
             void run(async () => { await onDelete(task.id); setProposal(null); setMessage("任务已删除"); });
           }}>删除任务</button>
-        </div>
-      </details>
+        </TaskActions>
     </div>;
   }
 
@@ -490,7 +493,8 @@ export function CalendarWorkspace({
         <form onSubmit={event => { event.preventDefault(); moveTask(schedule, destination); }}>
           <label>目标日期<input type="date" data-initial-focus required min={today}
             value={destination} disabled={busy} onChange={event => setDestination(event.target.value)} /></label>
-          <div className="calendar-schedule-actions">
+          {dateConflict(destination, schedule.dueDate) && <p role="alert">{conflictMessage}</p>}
+      <div className="calendar-schedule-actions">
             <button type="button" className="text-button" disabled={busy} onClick={() => setDestination(today)}>今天</button>
             <button type="button" className="text-button" disabled={busy} onClick={() => setDestination(offsetDay(today, 1))}>明天</button>
             <button type="button" className="text-button" disabled={busy || !schedule.plannedDate}
@@ -499,7 +503,7 @@ export function CalendarWorkspace({
           {scheduleError && <p role="alert">{scheduleError}</p>}
           <div className="calendar-schedule-actions">
             <button type="button" className="text-button" disabled={busy} onClick={() => setSchedule(null)}>关闭</button>
-            <button className="primary-button" disabled={busy || !destination}>保存日期</button>
+            <button className="primary-button" disabled={busy || !destination || dateConflict(destination, schedule.dueDate)}>保存日期</button>
           </div>
         </form>
       </div>

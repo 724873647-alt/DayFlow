@@ -1,5 +1,7 @@
+import { TaskActions } from "./TaskActions";
+import { TaskPriority, dateConflict, conflictMessage } from "./TaskPriority";
 import { useRef, useState, type PointerEvent } from "react";
-import { CalendarDays, CheckCircle2, Circle, Ellipsis } from "lucide-react";
+import { CalendarDays, CheckCircle2, Circle } from "lucide-react";
 import type { Task } from "./App";
 import { localDay, offsetDay } from "./calendar-data";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
@@ -66,7 +68,7 @@ export function TaskCard({ task, today, labels, online, onToggle, onEdit, onSche
       <div className="task-card-meta">
         {task.completed ? <span>已完成{task.completedAt ? " · " + localDay(new Date(task.completedAt)) : ""}</span> : <>
           {task.inProgress && <span>进行中</span>}
-          {task.priority === "high" && <span className="task-card-emphasis">高优先级</span>}
+          <TaskPriority priority={task.priority} />
           {due && <span className={due <= today ? "task-card-emphasis" : undefined}>
             {due < today ? "逾期" : due === today ? "今天截止" : "截止"} · {due}</span>}
           <span>{task.plannedDate ? "计划 · " + task.plannedDate : "待安排"}</span>
@@ -77,16 +79,13 @@ export function TaskCard({ task, today, labels, online, onToggle, onEdit, onSche
         {labels.length > 0 && <span>{labels.join(" · ")}</span>}
       </div>
     </div>
-    <details className="task-row-actions task-card-actions">
-      <summary aria-label={"任务操作 " + task.title}><Ellipsis size={20} /></summary>
-      <div className="task-row-menu">
-        <button className="text-button" disabled={busy} onClick={onEdit}>编辑</button>
-        {movable && <button className="text-button" disabled={busy} onClick={onSchedule}><CalendarDays size={16} /> 改期</button>}
-        <button className="text-button" disabled={busy} onClick={() => {
-          if (window.confirm("删除任务「" + task.title + "」？")) void act(onDelete);
-        }}>删除任务</button>
-      </div>
-    </details>
+    <TaskActions title={task.title}>
+      <button className="text-button" disabled={busy} onClick={onEdit}>编辑</button>
+      {movable && <button className="text-button" disabled={busy} onClick={onSchedule}><CalendarDays size={16} /> 改期</button>}
+      <button className="text-button" disabled={busy} onClick={() => {
+        if (window.confirm("删除任务「" + task.title + "」？")) void act(onDelete);
+      }}>删除任务</button>
+    </TaskActions>
     {error && <p className="task-card-error" role="alert">{error}</p>}
   </article>;
 }
@@ -100,7 +99,7 @@ export function TaskScheduleDialog({ task, today, onSave, onClose }: {
   const locked = useRef(false);
 
   async function save(date: string | null) {
-    if (locked.current) return;
+    if (locked.current || (date && dateConflict(date, task.dueDate))) return;
     locked.current = true;
     setBusy(true);
     setError("");
@@ -120,6 +119,7 @@ export function TaskScheduleDialog({ task, today, onSave, onClose }: {
       <h3>改期</h3><p>{task.title} · {task.plannedDate ?? "待安排"}</p>
       <label>目标日期<input type="date" required min={today} data-initial-focus value={destination}
         disabled={busy} onChange={event => setDestination(event.target.value)} /></label>
+      {dateConflict(destination, task.dueDate) && <p role="alert">{conflictMessage}</p>}
       <div className="task-schedule-actions">
         <button type="button" className="text-button" disabled={busy} onClick={() => setDestination(today)}>今天</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => setDestination(offsetDay(today, 1))}>明天</button>
@@ -128,7 +128,7 @@ export function TaskScheduleDialog({ task, today, onSave, onClose }: {
       {error && <p role="alert">{error}</p>}
       <div className="task-schedule-actions">
         <button type="button" className="text-button" disabled={busy} onClick={onClose}>关闭</button>
-        <button className="primary-button" disabled={busy || !destination}>保存日期</button>
+        <button className="primary-button" disabled={busy || !destination || dateConflict(destination, task.dueDate)}>保存日期</button>
       </div>
     </form>
   </WorkspaceDialog>;

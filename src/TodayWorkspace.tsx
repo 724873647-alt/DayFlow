@@ -1,3 +1,4 @@
+import { TaskPriority } from "./TaskPriority";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Circle, Sparkles, Undo2 } from "lucide-react";
 import type { Task } from "./App";
@@ -69,7 +70,7 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
     const label = action === "schedule" ? "安排今天" : task.completed ? "撤销完成" : "完成";
     return <li key={key} className="today-row" data-completed={task.completed}>
       <div className="today-task-info">
-        <button type="button" className="text-button today-task-name" onClick={() => onEdit(task)}>{task.title}</button>
+        <button type="button" className="text-button today-task-name" onClick={() => onEdit(task)}>{task.title}</button> <TaskPriority priority={task.priority} />
         <small>{showTime && task.completedAt
           ? new Date(task.completedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
           : task.inProgress ? "进行中" : task.completed ? "已完成" : task.category}</small>

@@ -62,19 +62,6 @@
 }
 .task-card-emphasis, .task-card-error { color: var(--df-danger); }
 .task-card-error { grid-column: 2 / -1; margin: 0 0 6px; }
-.task-card-actions { grid-column: 3; max-width: none; position: relative; }
-.task-card-actions .task-row-menu {
-  width: max-content;
-  position: absolute;
-  inset-inline-end: 0;
-  z-index: 3;
-  padding: 4px;
-  background: var(--df-surface);
-  border: 1px solid var(--df-control-border);
-  border-radius: 8px;
-  justify-items: stretch;
-}
-.task-card-actions .task-row-menu button { display: flex; align-items: center; gap: 6px; }
 .task-schedule-actions { margin-top: 10px; }
 .quick-create-options summary { display: flex; align-items: center; cursor: pointer; }
 .quick-create-options summary::before { content: "▸"; margin-inline-end: 6px; }

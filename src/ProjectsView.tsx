@@ -1,3 +1,4 @@
+import { TaskPriority } from "./TaskPriority";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, Flag, PartyPopper } from "lucide-react";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
@@ -193,7 +194,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
             {journey.steps.map(({ task, dependencies, reason }) => <li key={task.id}>
               {task.completed ? <Check aria-hidden="true"/> : <Circle aria-hidden="true"/>}
               <div>
-                <strong>{task.title}</strong>
+                <strong>{task.title}</strong> <TaskPriority priority={task.priority} />
                 <small>{task.completed ? "已完成" : reason ?? "待完成"}
                   {dependencies.length > 0 && " · 前置：" + dependencies.map(prior => prior?.title ?? "已删除或不可用的任务").join("、")}
                   {task.waitDays ? " · 完成后等待 " + task.waitDays + " 天" : ""}</small>
@@ -235,6 +236,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
               }}/>
             {task.title}
           </label>
+          <TaskPriority priority={task.priority} />
           {task.category && task.category !== "收件箱" && <small>{task.category}</small>}
           {editable && <>
             <button className="text-button" disabled={busy} onClick={() => onEditTask(task)}>编辑任务</button>
