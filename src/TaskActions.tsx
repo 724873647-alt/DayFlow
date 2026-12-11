@@ -33,9 +33,7 @@ export function TaskActions({ title, children }: { title: string; children: Reac
   return <div ref={root} className="task-actions">
     <button ref={trigger} type="button" className="task-actions-trigger" aria-expanded={open}
       aria-label={"任务操作 " + title} onClick={() => setOpen(value => !value)}><Ellipsis size={20} /></button>
-    {open && <div className="task-row-menu" onClickCapture={() => {
-      trigger.current?.focus();
-      setOpen(false);
-    }}>{children}</div>}
+    {open && <div className="task-row-menu" onClickCapture={() => trigger.current?.focus()}
+      onClick={() => setOpen(false)}>{children}</div>}
   </div>;
 }
