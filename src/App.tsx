@@ -447,7 +447,7 @@ export default function App(){
      <label>预计耗时（分钟）<input type="number" min={1} max={10080} step={1} value={newMinutes} onChange={e=>setNewMinutes(e.target.value)} placeholder="未估时"/></label>
      <div className="priority-options" role="group" aria-label="优先级">
       {(["low","medium","high"] as const).map(p=><button key={p} type="button" aria-pressed={priority===p}
-       data-priority={p} className={priority===p?"chosen":""} onClick={()=>setPriority(p)}>{p==="low"?"低":p==="medium"?"中":"高"}</button>)}
+       className={priority===p?"chosen":""} onClick={()=>setPriority(p)}>{p==="low"?"低":p==="medium"?"中":"高"}</button>)}
      </div>
      {online&&<details><summary>分类与标签</summary><ClassificationFields taxonomy={taxonomy} value={newClassification} onChange={setNewClassification} onCreateTag={addTag}/></details>}
     </details>:<>
