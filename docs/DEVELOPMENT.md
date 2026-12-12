@@ -118,3 +118,34 @@ npm.cmd run dev
 另开 PowerShell 查询 `Invoke-RestMethod http://127.0.0.1:5173/api/health`，应返回 status=ok 和 database=connected。在浏览器 Network 核对同源任务读取 200、创建 201、编辑 200。无法确认写入时先刷新核对唯一标题，再重试。收集方法、路径、时间、状态与对应后端错误即可，避免导出 Cookie、令牌、连接串或任务正文。
 
 归档版 Chrome 对照测试主动中断旧 localhost API 的读取，观察到编辑禁用、普通创建仅增加页面任务且 POST 为零。再移除 randomUUID，点击创建产生页面异常，POST 同样为零。两者复现的是可触发的代码路径。原现场的首个失败请求仍待取证。当前独立 PostgreSQL 回归为 11 个测试文件、118 项。浏览器测试另行运行，不计入该数。
+
+## 04-12 · 电脑与 OPPO 验收
+
+基线 9ecbe53。见 [设计规范 1.4](DayFlow-Design-System-1.4.md) 和 [HTML](DayFlow-Design-System-1.4.html)。04-11 的 5173 开发入口继续用于日常开发。验收时电脑与手机均使用独立的 5188 服务，避免将开发服务器和未认证的 API 暴露给手机。使用已有 Node、npm 和项目依赖，首次缺依赖时先运行 npm.cmd ci。
+
+### Windows 快速启动
+
+在验收目录打开 PowerShell。以下命令二选一。默认模式只在电脑上运行。
+
+```powershell
+powershell.exe -NoProfile -File .\Start-Acceptance.ps1
+powershell.exe -NoProfile -File .\Start-Acceptance.ps1 -Usb
+```
+
+USB 模式需要一台已授权的有线 Android 设备。只在信任此电脑时临时开启 USB 调试，手机确认电脑的 RSA 指纹。脚本查找 %LOCALAPPDATA%\DayFlowUsbCheck\platform-tools\adb.exe 或 PATH 中的 adb.exe；可用 -AdbPath 指定官方工具路径。脚本用 adb -d 确认唯一 USB 设备，按序列号建立 reverse --no-rebind tcp:5188 tcp:5188，避免覆盖已有映射。USB 授权允许调试、安装应用和运行设备命令，范围大于端口转发。脚本只查询连接和操作该端口。
+
+终端显示验收库 V12 和连接状态后，两端 Chrome 打开 http://127.0.0.1:5188，以 oppo 和同一个临时随机口令登录。不要将口令、Cookie 或连接串写入验收记录。手机端若停留在登录页面，请确认使用 Chrome、地址完全一致且允许 Cookie。本机回环 HTTP 依赖浏览器对回环地址的安全 Cookie 支持。
+
+输入 q 并回车正常关闭。服务每五秒核对 USB 映射，断开或一小时到期时关闭监听并清空内存会话。只移除本次建立且仍指向目标的映射。强制结束进程可能跳过清理，此时拔线并关闭 USB 调试，必要时撤销此次调试授权。再次运行会产生新口令。端口冲突时检查已有会话，避免强制覆盖或批量清除其他转发。
+
+### 数据与安全取舍
+
+启动脚本构建本地前后端。优先读取 DAYFLOW_ACCEPTANCE_DATABASE_URL，专用地址必须明确指向本机 dayflow_v2_acceptance。否则从 DATABASE_URL 复用本地主机、端口与凭据，只在验收进程内改用固定的验收库名。连接前拒绝远程地址与 URL 查询参数，连接后核对 current_database() 和最大迁移版本 12。缺库、版本错误时停止，无自动迁移或回退。服务复用认证、来源检查和业务路由，登录会话仅驻留内存，/api/ai 路径关闭。正常创建、编辑会实际写入验收库。
+
+有线方案使用回环 HTTP，经 USB 绕过公共 Wi-Fi 隔离，无需管理员权限、热点 IP 或防火墙修改。它没有 TLS 加密。04-11 的临时热点 HTTPS 需要证书核对和入站规则。需要无线加密时可评估两端加入受控私网并使用可信证书和访问控制，例如 Tailscale Serve。此方式需要设备注册、私网授权和独立的 HTTPS Origin 配置，当前启动器只接受固定回环来源。参考 [ADB](https://developer.android.com/tools/adb)、[reverse 参数](https://android.googlesource.com/platform/packages/modules/adb/+/HEAD/docs/user/adb.1.md) 和 [Tailscale Serve](https://tailscale.com/kb/1312/serve)。
+
+### 验证与 M03 入口
+
+运行 node --test scripts/acceptance-config.test.mjs 验证库名限定、拒绝错误连接、模拟 USB 连接、冲突及清理。独立 PostgreSQL 回归使用 DAYFLOW_TEST_DATABASE_URL 和 npm.cmd test。浏览器回归在临时集群的同名空验收库运行，验证 401、错误来源 403、手机尺寸创建、电脑编辑、手机同步及刷新持久化。04-12 实机 USB 验收待定。
+
+M03 待两端登录后进行。先核对日历周导航、跨月日期和返回今天，再打开有任务及无任务日期，核对详情日期、任务名称、计划与实际耗时。关闭详情后核对选中日期和滚动位置。用验收任务在电脑改期，手机切回前台后核对新旧日期详情和重复项。记录机型、浏览器、通过项与异常。

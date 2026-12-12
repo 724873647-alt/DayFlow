@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>DayFlow 设计规范 1.4 · 04-12 跨设备验收连接</title><style>:root{color-scheme:light dark}body{max-width:48rem;margin:auto;padding:2rem 1rem;font:1rem/1.7 system-ui}</style><main><h1>DayFlow 设计规范 1.4 · 04-12 跨设备验收连接</h1>
+<h2>适用范围</h2><p>本版增补 1.3。04-11 用户已确认 Windows 和 OPPO 任务创建、编辑与跨设备同步。04-12 将连接方式改为单独启动的本机验收服务，普通开发及生产入口沿用原有方式。</p>
+<h2>启动和登录</h2><p>电脑默认只提供本机验收。用户明确选择 USB 后，手机和电脑都在 Chrome 打开 http://127.0.0.1:5188，使用终端显示的账号和本次口令分别登录。登录凭据只在本次服务存活期间有效，勾选记住登录也不会延长验收服务。</p>
+<h2>连接状态与退出</h2><p>启动前核验本地验收库 V12、匿名任务请求的 401 响应及 USB 映射。检测到连接丢失时终端提示并关闭服务。输入 q 回车可主动结束，最长 60 分钟。未确认的写入按 1.3 规范重新连接后核对。</p>
+<h2>传输边界</h2><p>USB 有线转发不经过酒店 WLAN，使用回环 HTTP，未提供 TLS。ADB 授权范围超出网页访问，使用可信电脑并在结束后关闭手机调试。无线方案优先考虑受限私网和可信 HTTPS，需单独完成设备注册与访问授权。</p>
+<h2>验收记录</h2><p>独立 PostgreSQL 与双 Chrome 会话覆盖创建、编辑及同步。USB 设备状态与映射冲突使用模拟测试。OPPO 实机 USB 链路及 M03 日历与日期详情仍待验证。</p></main></html>

@@ -28,5 +28,6 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - run: node --test scripts/acceptance-config.test.mjs
       - run: npm test
       - run: npm run build
