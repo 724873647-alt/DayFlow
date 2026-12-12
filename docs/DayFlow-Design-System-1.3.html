@@ -2,4 +2,4 @@
 <html lang='zh-CN'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>DayFlow 设计规范 1.3 · 04-11 跨设备连接与保存</title><style>body{max-width:48rem;margin:auto;padding:2rem 1rem;font:1rem/1.7 system-ui}:root{color-scheme:light dark}</style><main><h1>DayFlow 设计规范 1.3 · 04-11 跨设备连接与保存</h1><p>本版在 1.2 基础上增补以下约定。</p>
 <h2>连接与认证</h2><p>开发和生产页面默认请求同源 /api。开发服务器转发到 127.0.0.1:3001；显式开发 VITE_API_URL 继续生效。开发 API 没有登录门禁，因此前后端默认仅监听回环地址。OPPO 可使用已授权的 USB 反向端口转发。生产继续校验来源和会话。</p>
 <h2>任务写入</h2><p>任务列表加载失败时保留重试入口，不展示示例任务。普通创建和编辑以真实业务响应确认保存。请求期间锁定提交，结果不明时保留表单并提示同步核对。同一创建草稿重试沿用 UUID。局域网 HTTP 缺少 randomUUID 时使用 getRandomValues 生成 UUID v4。</p>
-<h2>诊断与验收</h2><p>健康检查仅表示后端当时能连接数据库。任务页以任务请求的结果显示同步状态。容量偏好读取在组件清理时可能主动取消；无状态码尚不能确定 Windows 故障原因。04-09/10 的日期冲突、菜单、计划与实际记录、AI 草稿确认规则继续适用。Windows 原现场和 OPPO 真机验收待定。</p></main></html>
+<h2>诊断与验收</h2><p>健康检查仅表示后端当时能连接数据库。任务页以任务请求的结果显示同步状态。容量偏好读取在组件清理时可能主动取消；无状态码尚不能确定 Windows 故障原因。04-09/10 的日期冲突、菜单、计划与实际记录、AI 草稿确认规则继续适用。Windows 人工验收通过（a9696d3）：最简创建、编辑保存及刷新后保留。OPPO 真机与跨设备同步待验收。</p></main></html>
