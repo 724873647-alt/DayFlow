@@ -1,3 +1,4 @@
+import { taskId } from './task-id';
 import { useEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { playActionSound } from "./device-feedback";
@@ -66,7 +67,7 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     const send = () => fetch(base + "/" + goal.id + "/progress", options);
     const options = {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ delta, periodStart: goal.periodStart, requestId: crypto.randomUUID() }),
+      body: JSON.stringify({ delta, periodStart: goal.periodStart, requestId: taskId() }),
     };
     const response = await send().catch(() => send());
     const data = await read(response);

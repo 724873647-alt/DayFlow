@@ -74,3 +74,47 @@ npm.cmd audit --omit=dev
 - `PUT /api/tasks/sync` 固定返回 HTTP 410，仓库内无调用方。新增任务使用 `POST /api/tasks` 或 `POST /api/tasks/batch`。浏览器可在任务页展开「已删除任务」并恢复。
 
 手机系统推送延期至 V2.1。
+
+## 04-11 · 跨设备 API 与任务保存
+
+基线 1b1608dd。设计规范 [1.3 Markdown](DayFlow-Design-System-1.3.md) 与 [HTML](DayFlow-Design-System-1.3.html) 增补 1.2。未增加迁移。开发仍使用当前环境的 DATABASE_URL。启动前应查询 current_database() 和 dayflow_schema_migrations，确认验收库与 V12。使用原有 .env，避免覆盖连接信息。
+
+旧版把任务列表读取失败解释为数据库断开，随后显示示例数据；普通创建走内存分支，编辑受 online 禁用。局域网 HTTP 上创建在 try 之前调用 randomUUID 也可能直接中止。偏好读取的 AbortController 清理与任务写入独立。历史 Windows 请求缺少请求状态和服务端对应日志，根因仍待现场复验。
+
+开发默认回环监听，手机通过 USB 调试授权后执行 adb reverse tcp:5173 tcp:5173，访问手机上的 http://127.0.0.1:5173。完成后执行 adb reverse --remove tcp:5173。开发 API 没有生产会话保护。请勿将开发代理暴露到公共接口。
+
+验证使用全新独立 PostgreSQL 19 集群。生产前端与服务端认证中间件在同源回环 HTTP 测试夹具中运行，浏览器关闭 randomUUID 能力，覆盖登录、创建请求中断后重试、日期冲突、编辑和双会话同步。真实 Windows 原现场与 OPPO 仍待人工验收。
+
+### Windows PowerShell 验收启动
+
+在已有验收检出目录中执行。先用原 DayFlow 窗口的 Ctrl+C 或配套停止程序结束旧进程。以下检查仅打印数据库名与版本。已有连接来自当前 PowerShell 环境或原 .env；请保留当前配置。此修复无需迁移。
+
+```powershell
+if ((git branch --show-current) -ne 'feature/dayflow-v2') { throw '请进入开发分支验收目录' }
+if (git status --porcelain) { throw '请先保存本地改动，再同步' }
+git pull --ff-only origin feature/dayflow-v2
+if ($LASTEXITCODE) { throw '同步未完成' }
+if (!(Test-Path node_modules/pg)) {
+  npm.cmd ci
+  if ($LASTEXITCODE) { throw '依赖安装未完成' }
+}
+@'
+import 'dotenv/config';
+import pg from 'pg';
+const url = process.env.DATABASE_URL;
+if (!url || decodeURIComponent(new URL(url).pathname) !== '/dayflow_v2_acceptance')
+  throw Error('当前 DATABASE_URL 未指向验收库，请恢复原有验收配置');
+const pool = new pg.Pool({connectionString:url});
+try {
+  const {rows:[r]} = await pool.query('select current_database() as db, max(version) as version from dayflow_schema_migrations');
+  if (r.db !== 'dayflow_v2_acceptance' || r.version !== 12) throw Error('验收库或版本不符');
+  console.log(r.db, 'V'+r.version);
+} finally { await pool.end(); }
+'@ | node --input-type=module -
+if ($LASTEXITCODE) { throw '数据库核验失败，停止启动' }
+npm.cmd run dev
+```
+
+另开 PowerShell 查询 `Invoke-RestMethod http://127.0.0.1:5173/api/health`，应返回 status=ok 和 database=connected。在浏览器 Network 核对同源任务读取 200、创建 201、编辑 200。无法确认写入时先刷新核对唯一标题，再重试。收集方法、路径、时间、状态与对应后端错误即可，避免导出 Cookie、令牌、连接串或任务正文。
+
+归档版 Chrome 对照测试主动中断旧 localhost API 的读取，观察到编辑禁用、普通创建仅增加页面任务且 POST 为零。再移除 randomUUID，点击创建产生页面异常，POST 同样为零。两者复现的是可触发的代码路径。原现场的首个失败请求仍待取证。当前独立 PostgreSQL 回归为 11 个测试文件、118 项。浏览器测试另行运行，不计入该数。

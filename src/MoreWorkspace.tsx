@@ -40,7 +40,7 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
       {(!lazy || open === id) && <div className="more-detail">{content}</div>}
     </details>;
   }
-  const unavailable = <p role="status">数据库未连接。连接后可查看和管理账户数据。</p>;
+  const unavailable = <p role="status">任务列表尚未同步。连接后可查看和管理账户数据。</p>;
   return <section className="more-workspace">
     <h1>更多</h1>
     <p className="muted">你好，欢迎回到 DayFlow。</p>
@@ -76,7 +76,7 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
       <h2 id="more-system">账户与数据</h2>
       {section("sync", "数据与同步", <>
         <p className="sync-status"><span aria-hidden="true" className={online ? "status-dot" : "status-dot offline"}/>
-          {online ? "已连接数据库" : "演示模式 · API 未连接"}</p>
+          {online ? "任务服务已连接" : "任务列表尚未同步"}</p>
         <button className="text-button" onClick={() => void onSync()}>刷新连接</button>
         {syncStatus && <p role="status">{syncStatus}</p>}
         {account}

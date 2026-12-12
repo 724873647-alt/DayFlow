@@ -1,3 +1,4 @@
+import { taskId } from './task-id';
 import { TaskPriority } from "./TaskPriority";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, Flag, PartyPopper } from "lucide-react";
@@ -133,7 +134,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
       <h1>项目</h1>
       {!selected && <button className="primary-button" disabled={!online || busy} onClick={() => setEditor("new")}>新建项目</button>}
     </div>
-    {!online && <p>数据库未连接。</p>}
+    {!online && <p>任务列表尚未同步。</p>}
     {error && <p role="alert">{error}</p>}
     <div className="project-feedback">
       <div role="status" data-celebration={feedback?.celebration || undefined}>
@@ -162,7 +163,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
               setFeedback({ text: "项目已归档" });
             })}>归档项目</button>
             <button className="text-button" disabled={busy}
-              onClick={() => setDecision({ kind: "delete", requestId: crypto.randomUUID() })}>删除项目</button>
+              onClick={() => setDecision({ kind: "delete", requestId: taskId() })}>删除项目</button>
           </details>}
           {project.deletedAt && <button className="text-button" disabled={busy}
             onClick={() => void run(async () => { await mutate(projectPath + "/restore", "POST", {}, true); open(null); })}>恢复项目</button>}
@@ -176,7 +177,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
           {project.status === "completed" ? <button className="primary-button" disabled={busy}
             onClick={() => void run(() => mutate(projectPath, "PATCH", { status: "active" }))}>重新开启项目</button>
             : <button className="primary-button" disabled={busy}
-              onClick={() => setDecision({ kind: "complete", requestId: crypto.randomUUID() })}>完成项目</button>}
+              onClick={() => setDecision({ kind: "complete", requestId: taskId() })}>完成项目</button>}
         </div>}
         {project.goal && <p>{project.goal}</p>}
         <p>{project.deletedAt ? "已删除" : project.archivedAt ? "已归档 · " + statuses[project.status] : statuses[project.status]}
@@ -208,7 +209,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
           event.preventDefault();
           if (!title.trim() || busy) return;
           void run(async () => {
-            await mutate(projectPath + "/tasks", "POST", { id: crypto.randomUUID(), title }, true);
+            await mutate(projectPath + "/tasks", "POST", { id: taskId(), title }, true);
             setTitle("");
           });
         }}>
@@ -328,7 +329,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
       onClose={() => setEditor(null)} onSave={async draft => {
         const body = { ...draft, targetDate: draft.targetDate || null };
         if (editor === "new") {
-          const id = crypto.randomUUID();
+          const id = taskId();
           await mutate("/projects", "POST", { ...body, id });
           setView("active"); open(id);
         } else {

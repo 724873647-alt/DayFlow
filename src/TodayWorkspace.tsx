@@ -117,7 +117,7 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
         }}>查看今日计划</a>}
       </section>
     </div>
-    {!online && <p className="today-offline">暂未连接数据库，连接后可查看并更新今日工作台。</p>}
+    {!online && <p className="today-offline">任务列表尚未同步，连接后可查看并更新今日工作台。</p>}
     <div className="today-feedback" role="status">{!feedback?.error && feedback?.text}</div>
     {feedback?.error && <p className="today-error" role="alert">{feedback.text}</p>}
     <section className="today-card" aria-labelledby="today-plan">
