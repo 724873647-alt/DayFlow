@@ -6,7 +6,7 @@ import type { Task } from "./App";
 import { FlexibleGoals } from "./FlexibleGoals";
 import type { Tag, Taxonomy } from "./TaskTaxonomy";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
-import { calendarDate, calendarRange, footprintLevel, navigateCalendar, offsetDay, type CalendarPeriod, type CalendarView } from "./calendar-data";
+import { calendarDate, calendarRange, compactCalendarCaption, footprintLevel, navigateCalendar, offsetDay, type CalendarPeriod, type CalendarView } from "./calendar-data";
 import "./calendar.css";
 
 type Props = {
@@ -375,7 +375,10 @@ export function CalendarWorkspace({
       <button className="calendar-nav-button" disabled={busy}
         aria-label={"上" + (mode === "day" ? "一天" : "一" + periods[mode])}
         onClick={() => goTo(navigateCalendar(anchor, mode, -1), mode === "month" ? "month" : "period")}><ChevronLeft /></button>
-      <div><p className="calendar-caption" aria-live="polite">{caption}</p>
+      <div><p className="calendar-caption" aria-live="polite">
+        <span className="calendar-caption-full">{caption}</span>
+        <span className="calendar-caption-compact">{compactCalendarCaption(mode, start, end)}</span>
+      </p>
         <button className="text-button" disabled={busy}
           onClick={() => { goTo(today, "today"); setReturnCount(count => count + 1); setShowDatePanel(true); }}>返回今天</button></div>
       <button className="calendar-nav-button" disabled={busy}

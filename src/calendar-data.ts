@@ -58,3 +58,14 @@ export function calendarTasks(tasks: Task[], dates: string[], view: CalendarView
 export function footprintLevel(count: number): number {
   return Math.min(count, 3);
 }
+export function compactCalendarCaption(mode: CalendarPeriod, start: string, end: string) {
+  const [year, month, day] = start.split("-").map(Number);
+  const yearMonth = `${year}年${month}月`;
+  if (mode === "month") return yearMonth;
+  const first = `${yearMonth}${day}日`;
+  if (mode === "day") return first;
+  const [endYear, endMonth, endDay] = end.split("-").map(Number);
+  const lastYear = year === endYear ? "" : `${endYear}年`;
+  const lastMonth = year === endYear && month === endMonth ? "" : `${endMonth}月`;
+  return `${first} – ${lastYear}${lastMonth}${endDay}日`;
+}

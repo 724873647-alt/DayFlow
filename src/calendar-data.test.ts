@@ -1,8 +1,17 @@
 import {describe,it,expect} from "vitest";
-import {calendarDate,calendarTasks,calendarRange,footprintLevel,navigateCalendar} from "./calendar-data";
+import {calendarDate,calendarTasks,calendarRange,compactCalendarCaption,footprintLevel,navigateCalendar} from "./calendar-data";
 import type {Task} from "./App";
 const task=(id:string,patch:Partial<Task>={}):Task=>({id,title:id,priority:"medium",completed:false,category:"工作",createdAt:"2026-12-01T00:00:00Z",dueDate:null,...patch});
 describe("calendar dates",()=>{
+ it.each([
+   ["day", "2026-12-07", "2026-12-07", "2026年12月7日"],
+   ["month", "2026-12-01", "2026-12-31", "2026年12月"],
+   ["week", "2026-12-07", "2026-12-13", "2026年12月7日 – 13日"],
+   ["week", "2026-11-30", "2026-12-06", "2026年11月30日 – 12月6日"],
+   ["week", "2026-12-28", "2027-01-03", "2026年12月28日 – 2027年1月3日"],
+ ] as const)("formats compact %s starting %s", (mode, start, end, expected) => {
+   expect(compactCalendarCaption(mode, start, end)).toBe(expected);
+ });
  it("keeps early and late completion separate from planned dates",()=>{
  const early=task("early",{plannedDate:"2026-12-07",completed:true,completedAt:"2026-12-06T12:00:00"});
  const late=task("late",{plannedDate:"2026-12-05",completed:true,completedAt:"2026-12-06T12:00:00"});

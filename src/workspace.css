@@ -364,6 +364,19 @@ body:has(.app-shell) { min-width: 0; }
 .calendar-workspace .page-heading { margin-bottom: 8px; }
 .calendar-workspace .calendar-navigation { justify-content: flex-start; flex-wrap: wrap; margin-block: 4px; }
 .calendar-navigation > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.calendar-caption-compact { display: none; }
+@media (width < 768px) {
+  .calendar-workspace .calendar-navigation {
+    display: grid;
+    grid-template-columns: 48px minmax(0, 1fr) 48px;
+    align-items: center;
+  }
+  .calendar-navigation > div { flex-direction: column; flex-wrap: nowrap; min-width: 0; }
+  .calendar-navigation .calendar-caption { overflow-wrap: anywhere; max-width: 100%; }
+  .calendar-caption-full { display: none; }
+  .calendar-caption-compact { display: inline; }
+  .calendar-navigation .text-button { white-space: nowrap; }
+}
 .calendar-workspace .calendar-panel-toggle { display: inline-flex; align-items: center; }
 .calendar-workspace .calendar-layout:not([data-period=day])[data-panel-open=false] .calendar-date-panel { display: none; }
 @media (min-width: 768px) {

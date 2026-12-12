@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DayFlow 设计规范 1.2 · 04-10 / DF-UI-006</title><style>:root{color-scheme:light dark}body{max-width:48rem;margin:auto;padding:2rem 1rem;font:1rem/1.7 system-ui}</style>
+<main><h1>DayFlow 设计规范 1.2 · 04-10 / DF-UI-006</h1>
+<section><h2>反馈与基线</h2><p>OPPO M01 全局验收 15/15，视觉 4/5。周视图中左箭头、完整日期范围与返回今天占据首行，右箭头单独换行。基线 4838ff8。1.2 仅增补 1.1 的日历导航规范。</p></section>
+<section><h2>布局与取舍</h2><p>原外层弹性布局允许换行，内层日期与按钮又横向竞争宽度。小于 768 CSS px 时使用 48px、可收缩中栏、48px 三列，左右箭头垂直居中。日期居中，返回今天独占下行，极窄时日期可折行。保留现有 12px 分组间距及桌面排列。</p></section>
+<section><h2>日期与交互</h2><p>日显示年月日，月显示年月，周省略结束日期重复的年月，跨月补月，跨年补年月。沿用计划与实际各自的数据来源、日期选择及详情折叠逻辑。</p></section>
+<section><h2>验收</h2><p>本地 Vitest 81 项通过，36 项数据库集成测试因未配置测试库跳过。生产构建通过。Chrome 使用本地构建及模拟登录，在 320、360、390、393、768、1440 CSS px 下检查两种主题、日周月及计划/实际，共 72 组。两箭头同排、触控区域至少 44px，页面无横向溢出；手机中栏居中，返回今天位于日期下方。393px 为补充模拟宽度，原截图的 CSS 视口未知。</p><p>320px 追加检查跨年周、减少动效、12px 分组间距、周详情折叠与选日展开、前后导航及返回今天。04-09 代表性回归覆盖创建表单日期冲突与修正、日历、创建优先级纯文字选中态、任务卡 44px 操作按钮，以及菜单重复点击、外部点击和 Esc 焦点恢复。真实 OPPO 专项复验待用户执行。</p></section>
+</main></html>
