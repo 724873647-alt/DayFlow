@@ -1,5 +1,7 @@
 import { acceptanceUrl, usbForward } from './acceptance-config.mjs';
 import 'dotenv/config';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import express from 'express';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -21,8 +23,10 @@ const sessionStore = {
   async revoke(hash) { sessions.delete(hash); }
 };
 let server, pool, watchdog, deadline;
+const officialAdb = join(process.env.LOCALAPPDATA || '', 'DayFlowUsbCheck', 'platform-tools', 'adb.exe');
+const adbPath = process.argv[3] || (existsSync(officialAdb) ? officialAdb : 'adb.exe');
 function adb(...args) {
-  return execFileSync(process.argv[3], args, {
+  return execFileSync(adbPath, args, {
     encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore','pipe','pipe']
   }).trim();
 }

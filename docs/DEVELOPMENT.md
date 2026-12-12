@@ -128,11 +128,11 @@ npm.cmd run dev
 在验收目录打开 PowerShell。以下命令二选一。默认模式只在电脑上运行。
 
 ```powershell
-powershell.exe -NoProfile -File .\Start-Acceptance.ps1
-powershell.exe -NoProfile -File .\Start-Acceptance.ps1 -Usb
+npm.cmd run acceptance
+npm.cmd run acceptance -- --usb
 ```
 
-USB 模式需要一台已授权的有线 Android 设备。只在信任此电脑时临时开启 USB 调试，手机确认电脑的 RSA 指纹。脚本查找 %LOCALAPPDATA%\DayFlowUsbCheck\platform-tools\adb.exe 或 PATH 中的 adb.exe；可用 -AdbPath 指定官方工具路径。脚本用 adb -d 确认唯一 USB 设备，按序列号建立 reverse --no-rebind tcp:5188 tcp:5188，避免覆盖已有映射。USB 授权允许调试、安装应用和运行设备命令，范围大于端口转发。脚本只查询连接和操作该端口。
+USB 模式需要一台已授权的有线 Android 设备。只在信任此电脑时临时开启 USB 调试，手机确认电脑的 RSA 指纹。脚本查找 %LOCALAPPDATA%\DayFlowUsbCheck\platform-tools\adb.exe 或 PATH 中的 adb.exe；可在 --usb 后追加官方 adb.exe 完整路径。允许执行本地脚本时也可用 .\Start-Acceptance.ps1 -Usb -AdbPath 指定路径。脚本用 adb -d 确认唯一 USB 设备，按序列号建立 reverse --no-rebind tcp:5188 tcp:5188，避免覆盖已有映射。USB 授权允许调试、安装应用和运行设备命令，范围大于端口转发。脚本只查询连接和操作该端口。
 
 终端显示验收库 V12 和连接状态后，两端 Chrome 打开 http://127.0.0.1:5188，以 oppo 和同一个临时随机口令登录。不要将口令、Cookie 或连接串写入验收记录。手机端若停留在登录页面，请确认使用 Chrome、地址完全一致且允许 Cookie。本机回环 HTTP 依赖浏览器对回环地址的安全 Cookie 支持。
 
