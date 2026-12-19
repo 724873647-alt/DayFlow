@@ -6,7 +6,7 @@ import { readDevicePreference, writeDevicePreference } from "./WorkspaceNavigati
 import { todayData } from "./today-data";
 import "./today.css";
 
-export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit, onPatch, onCalendar }: {
+export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit, onPatch, onMove, onCalendar }: {
   tasks: Task[];
   date: string;
   online: boolean;
@@ -14,6 +14,7 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
   suggestions: ReactNode;
   onEdit: (task: Task) => void;
   onPatch: (id: string, patch: Record<string, unknown>) => Promise<Task>;
+  onMove: (task: Task, date: string) => Promise<Task>;
   onCalendar: () => void;
 }) {
   const { plan, done, next, actual, unscheduled } = todayData(tasks, date);
@@ -21,6 +22,7 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
   const locked = useRef(new Set<string>());
   const previous = useRef(new Map<string, { completedAt: Task["completedAt"]; status: "pending" | "active" }>());
   const [feedback, setFeedback] = useState<{ text: string; error: boolean; achievement?: boolean }>();
+  const [scheduleError, setScheduleError] = useState<{ id: string; text: string }>();
   const [completion, setCompletion] = useState<{ date: string; id: string; completedAt: Task["completedAt"] }>();
   const [celebrated, setCelebrated] = useState<string>();
   const percent = plan.length ? done / plan.length * 100 : 0;
@@ -43,7 +45,8 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
     setBusy(new Set(locked.current));
     try {
       if (action === "schedule") {
-        await onPatch(task.id, { plannedDate: date });
+        setScheduleError(undefined);
+        await onMove(task, date);
         setFeedback({ text: `已安排到今天 · ${task.title}`, error: false });
       } else if (task.completed) {
         const prior = previous.current.get(task.id);
@@ -59,7 +62,9 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
         setFeedback({ text: `已完成 · ${task.title}`, error: false });
       }
     } catch (cause) {
-      setFeedback({ text: cause instanceof Error ? cause.message : "保存失败，请重试", error: true });
+      const text = cause instanceof Error ? cause.message : "保存失败，请重试";
+      if (action === "schedule") setScheduleError({ id: task.id, text });
+      else setFeedback({ text, error: true });
     } finally {
       locked.current.delete(task.id);
       setBusy(new Set(locked.current));
@@ -74,13 +79,16 @@ export function TodayWorkspace({ tasks, date, online, goals, suggestions, onEdit
         <small>{showTime && task.completedAt
           ? new Date(task.completedAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
           : task.inProgress ? "进行中" : task.completed ? "已完成" : task.category}</small>
+        {action === "schedule" && scheduleError?.id === task.id &&
+          <small className="today-error" role="alert">{scheduleError.text}</small>}
       </div>
+      {action === "schedule" && task.inProgress ? <small>进行中</small> :
       <button type="button" className="text-button today-action" disabled={!online}
         aria-disabled={busy.has(task.id) || undefined}
         aria-label={`${label}：${task.title}`} onClick={() => void change(task, action)}>
         {action === "status" && (task.completed ? <Undo2 size={16} aria-hidden="true"/> : <Circle size={16} aria-hidden="true"/>)}
         {label}
-      </button>
+      </button>}
     </li>;
   }
 

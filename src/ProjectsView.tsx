@@ -188,7 +188,11 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
           <ProjectProgress completed={journey.completed} total={detail.tasks.length}/>
           {editable && project.status === "active" && <div className="project-next">
             <strong>下一步</strong>
-            {journey.next ? <a href={"#project-step-" + journey.next.id}>{journey.next.title}</a>
+            {journey.next ? <button type="button" className="text-button" disabled={busy} onClick={() => {
+              const step = document.getElementById("project-step-" + journey.next?.id);
+              step?.focus({ preventScroll: true });
+              step?.closest(".project-task")?.scrollIntoView({ block: "center" });
+            }}>{journey.next.title}</button>
               : <span>{nextMessage(detail.tasks.length, journey.completed)}</span>}
           </div>}
           {journey.steps.length > 0 && <ol className="project-stages">

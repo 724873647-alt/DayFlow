@@ -31,3 +31,4 @@ jobs:
       - run: node --test scripts/acceptance-config.test.mjs
       - run: npm test
       - run: npm run build
+      - run: node --test scripts/mobile-acceptance.test.mjs

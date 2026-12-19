@@ -12,6 +12,7 @@
     "start": "node dist-server/index.js",
     "db:migrate": "tsx server/src/migrate.ts",
     "test": "vitest run",
+    "test:mobile": "npm run build && node --test scripts/mobile-acceptance.test.mjs",
     "test:watch": "vitest"
   },
   "dependencies": {
@@ -32,12 +33,13 @@
     "@types/pg": "^8.11.10",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "playwright-core": "1.66.1",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "6.4.6",
-    "vitest": "5.1.2",
-    "@vitejs/plugin-react": "^4.3.4"
+    "vitest": "5.1.2"
   },
   "engines": {
     "node": "^22.12.0 || ^24.0.0 || >=26.0.0"

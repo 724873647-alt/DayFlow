@@ -15,7 +15,8 @@ type Props = {
   today: string;
   tasks: Task[];
   online: boolean;
-  goalVersion: number;
+  refreshVersion: number;
+  onGoalsChanged: () => void;
   taxonomy: Taxonomy;
   tagPending: boolean;
   onCreateTag: (name: string) => Promise<Tag>;
@@ -56,7 +57,7 @@ const atNoon = (day: string) => new Date(day + "T12:00:00");
 
 export function CalendarWorkspace({
   api, today, tasks, online, onChange, onMove, onReload, onEdit, onDelete,
-  goalVersion, taxonomy, tagPending, onCreateTag,
+  refreshVersion, onGoalsChanged, taxonomy, tagPending, onCreateTag,
 }: Props) {
   const [calendarView, setCalendarView] = useState<CalendarView>("plan");
   const [mode, setMode] = useState<CalendarPeriod>("week");
@@ -142,7 +143,7 @@ export function CalendarWorkspace({
       .then(data => { if (!controller.signal.aborted) setCapacityDays(data.days); })
       .catch(() => {});
     return () => controller.abort();
-  }, [api, start, end, today, online, plan, tasks, goalVersion, capacityRefresh]);
+  }, [api, start, end, today, online, plan, tasks, refreshVersion, capacityRefresh]);
 
   useEffect(() => {
     if (!online) return;
@@ -450,9 +451,9 @@ export function CalendarWorkspace({
     </details>}
     {plan && online && <details className="calendar-planning">
       <summary>当期灵活目标</summary>
-      <FlexibleGoals key={goalVersion + ":" + anchor} api={api} online={online} date={anchor} unknown={unknown}
+      <FlexibleGoals key={anchor} refresh={refreshVersion} api={api} online={online} date={anchor} unknown={unknown}
         taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
-        onChanged={() => { setProposal(null); setCapacityRefresh(count => count + 1); }} />
+        onChanged={() => { onGoalsChanged(); setProposal(null); setCapacityRefresh(count => count + 1); }} />
     </details>}
     {plan && <details className="calendar-planning">
       <summary>规划与容量</summary>

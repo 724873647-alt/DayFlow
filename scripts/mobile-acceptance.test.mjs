@@ -1,0 +1,425 @@
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import express from 'express';
+import { Pool } from 'pg';
+import { chromium } from 'playwright-core';
+import { runMigrations } from '../dist-server/migration-runner.js';
+import { migrations } from '../dist-server/migrations.js';
+import { installSessionAuth } from '../dist-server/session-auth.js';
+import { activateCredentials, postgresSessionStore } from '../dist-server/session-store.js';
+
+// Never fall back to .env, the manual acceptance database or the user's ordinary schema.
+const url = URL.parse(process.env.DAYFLOW_TEST_DATABASE_URL);
+if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) || url.search || url.hash ||
+    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+    !/^\/dayflow_v2_test(?:_[a-z0-9_]+)?$/.test(url.pathname)) {
+  throw Error('需要本机专用 DAYFLOW_TEST_DATABASE_URL，例如数据库 dayflow_v2_test_ci。');
+}
+const schema = 'mobile_test_' + randomUUID().replaceAll('-', '');
+const admin = new Pool({ connectionString: url.href });
+const password = randomUUID();
+let pool, server, origin, browser, created;
+const capacity = minutes => ({ minutes: Array(7).fill(minutes), buffer: 0, unknown: 15 });
+
+before(async () => {
+  await admin.query('CREATE SCHEMA ' + schema);
+  created = true;
+  url.searchParams.set('options', '-c search_path=' + schema);
+  process.env.DATABASE_URL = url.href;
+  ({ pool } = await import('../dist-server/db.js'));
+  assert.equal((await pool.query('SELECT current_schema() AS name')).rows[0].name, schema);
+  await runMigrations(pool, migrations);
+  await pool.query('INSERT INTO capacity_preferences(id,preferences) VALUES (1,$1) ON CONFLICT(id) DO UPDATE SET preferences=$1', [capacity(360)]);
+  const { router } = await import('../dist-server/routes.js');
+  const app = express();
+  const generation = await activateCredentials(pool, randomUUID());
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  origin = 'http://127.0.0.1:' + server.address().port;
+  app.use(express.json());
+  installSessionAuth(app, 'mobile', password, origin, postgresSessionStore(pool), generation);
+  app.use('/api/ai', (_req, res) => res.sendStatus(403));
+  app.use('/api', router);
+  app.use(express.static('dist'));
+  browser = await chromium.launch(process.env.CHROME_PATH
+    ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+});
+
+after(async () => {
+  try {
+    await browser?.close();
+    server?.closeAllConnections();
+    server?.close();
+    await pool?.end();
+  } finally {
+    try { if (created) await admin.query('DROP SCHEMA ' + schema + ' CASCADE'); }
+    finally { await admin.end(); }
+  }
+});
+
+const button = (root, name) => root.getByRole('button', { name, exact: true });
+const visible = locator => locator.waitFor({ state: 'visible' });
+const hidden = locator => locator.waitFor({ state: 'hidden' });
+const card = (page, title) => page.locator('.task-card').filter({ hasText: title });
+const selectPage = (page, name) => page.getByRole('link', { name, exact: true }).click();
+const summary = (root, title) => root.locator('summary').filter({ hasText: title }).click();
+
+async function login(t, tab, mobile = true) {
+  const page = await browser.newPage({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    isMobile: mobile, hasTouch: mobile, locale: 'zh-CN',
+    // Keep the entire run away from local midnight, including on CI.
+    timezoneId: new Date().getUTCHours() < 12 ? 'Asia/Tokyo' : 'America/Los_Angeles',
+  });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(async () => { await page.context().close(); assert.deepEqual(errors, []); });
+  page.setDefaultTimeout(6000);
+  await page.goto(origin + '/#/' + tab);
+  await page.locator('[autocomplete=username]').fill('mobile');
+  await page.locator('[autocomplete=current-password]').fill(password);
+  await button(page, '登录 DayFlow').click();
+  await page.locator('.today-workspace').waitFor({ state: 'attached' });
+  await hidden(page.locator('.today-offline'));
+  return page;
+}
+
+async function refresh(page, event = 'focus') {
+  const read = page.waitForResponse(origin + '/api/tasks');
+  await page.evaluate(type => window.dispatchEvent(new Event(type)), event);
+  await read;
+}
+
+async function createTask(page, title) {
+  await button(page, '快捷创建').tap();
+  await page.getByLabel('任务名称').fill(title);
+  await button(page, '创建任务').click();
+  await visible(card(page, title));
+}
+
+async function touch(page, target, dx, dy = 0, hold = 0) {
+  await target.evaluate(node => node.scrollIntoView({ block: 'center' }));
+  const box = await target.boundingBox();
+  const input = await page.context().newCDPSession(page);
+  try {
+    const point = i => ({ x: box.x + box.width / 2 + dx * i, y: box.y + box.height / 2 + dy * i });
+    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(0)] });
+    if (hold) await page.waitForTimeout(hold);
+    if (dx || dy) for (const fraction of [0.25, 0.6, 1]) {
+      await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(fraction)] });
+    }
+    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally { await input.detach(); }
+}
+
+test('M04 · long press, scroll, swipe, undo and early completion across calendar days', async t => {
+  const page = await login(t, 'tasks');
+  const title = '滑动验收';
+  await touch(page, button(page, '快捷创建'), 0, 0, 650);
+  await visible(page.getByRole('dialog', { name: '智能录入' }));
+  await page.keyboard.press('Escape');
+  await createTask(page, title);
+  const task = card(page, title);
+  const feedback = page.locator('.task-feedback');
+  await touch(page, task, 16, -80);
+  await visible(task.getByText('待安排'));
+  assert.equal(await page.locator('dialog[open],.task-feedback').count(), 0);
+  await touch(page, task, -104);
+  const date = page.locator('.task-schedule input[type=date]');
+  const today = await date.inputValue();
+  await button(page, '明天').click();
+  const tomorrow = await date.inputValue();
+  assert.notEqual(tomorrow, today);
+  await visible(page.locator('.task-schedule .calendar-date-input').getByText(/年.+月.+日/));
+  await button(page, '保存日期').click();
+  await visible(task.getByText(/计划 · .*年.*月.*日/));
+  await button(feedback, '撤销').click();
+  await visible(task.getByText('待安排'));
+  await touch(page, task, -102);
+  await date.fill(tomorrow);
+  await button(page, '保存日期').click();
+  await visible(task.getByText(/计划 ·/));
+  await touch(page, task, 104);
+  await visible(feedback.getByText('已完成 · ' + title));
+  await button(feedback, '撤销').click();
+  await visible(button(page, '完成任务 ' + title));
+  await touch(page, task, 108);
+  await visible(feedback.getByText('已完成 · ' + title));
+  await page.reload();
+  await summary(page, '已完成 ·');
+  await visible(button(page, '撤销完成 ' + title));
+  await selectPage(page, '日历');
+  await button(page, '日').click();
+  await page.getByLabel('查看日期').fill(tomorrow);
+  await visible(page.locator('.calendar-task-title[data-completed=true]').filter({ hasText: title }));
+  await button(page, '实际完成').click();
+  await hidden(page.locator('.calendar-task-title').filter({ hasText: title }));
+  await button(page, '返回今天').click();
+  await visible(page.locator('.calendar-task-title').filter({ hasText: title }));
+});
+
+test('M05 · capacity rejection, today progress and actual list follow completion and undo', async t => {
+  const page = await login(t, 'tasks');
+  const title = '工作台验收';
+  await createTask(page, title);
+  await selectPage(page, '今日');
+  await summary(page, '未安排任务');
+  const assign = button(page, '安排今天：' + title);
+  await pool.query('UPDATE capacity_preferences SET preferences=$1 WHERE id=1', [capacity(0)]);
+  try {
+    await assign.click();
+    await visible(page.locator('.today-error').filter({ hasText: '容量' }));
+    await visible(assign);
+  } finally {
+    await pool.query('UPDATE capacity_preferences SET preferences=$1 WHERE id=1', [capacity(360)]);
+  }
+  await assign.click();
+  const plan = page.getByRole('region', { name: '今日计划', exact: true });
+  await button(plan, '完成：' + title).click();
+  await visible(page.locator('.today-ring[aria-valuenow="100"]'));
+  await summary(page, '今日实际完成');
+  const actual = page.locator('.today-disclosure').filter({ hasText: '今日实际完成' });
+  await button(actual, '撤销完成：' + title).click();
+  await visible(page.locator('.today-ring[aria-valuenow="0"]'));
+  await hidden(actual.getByText(title));
+  await visible(button(plan, '完成：' + title));
+});
+
+test('M06 · next step stays in project, progress, lifecycle and single celebration', async t => {
+  const page = await login(t, 'goals');
+  const project = page.locator('.projects-view');
+  await button(project, '新建项目').click();
+  await page.getByLabel('项目名称').fill('联合验收项目');
+  await button(page, '保存项目').click();
+  await page.getByLabel('子任务名称').fill('项目第一步');
+  await button(project, '添加子任务').click();
+  await button(project.locator('.project-next'), '项目第一步').click();
+  const checkbox = project.getByRole('checkbox', { name: '项目第一步' });
+  assert.equal(new URL(page.url()).hash, '#/goals');
+  assert.equal(await checkbox.evaluate(node => node === document.activeElement), true);
+  assert.equal(await checkbox.isChecked(), false);
+  await checkbox.tap();
+  await visible(project.getByText('子任务已完成 1/1'));
+  await button(project, '撤销').click();
+  await visible(project.getByText('子任务已完成 0/1'));
+  await summary(project, '项目操作');
+  await button(project, '暂停项目').click();
+  await button(project, '继续项目').click();
+  await visible(button(project, '暂停项目'));
+  await button(project, '归档项目').click();
+  await button(project, '取消归档').click();
+  await summary(project, '项目操作');
+  await button(project, '继续项目').click();
+  await visible(button(project, '暂停项目'));
+  await checkbox.tap();
+  await visible(project.getByText('子任务已完成 1/1'));
+  for (const first of [true, false]) {
+    await button(project, '完成项目').click();
+    await button(page, '仅完成项目').click();
+    await visible(button(project, '重新开启项目'));
+    assert.equal(await project.locator('[data-celebration=true]').count(), Number(first));
+    if (first) await button(project, '撤销').click();
+  }
+  await selectPage(page, '更多');
+  await summary(page, '成长足迹');
+  await visible(page.locator('.growth-footprints').getByText('联合验收项目'));
+});
+
+test('M07 · overachievement, undo, history, retained goal draft and shared progress', async t => {
+  const page = await login(t, 'goals');
+  const title = '联合验收目标';
+  const goal = page.locator('.flexible-card:visible').filter({ hasText: title });
+  await button(page, '新建灵活目标').click();
+  await page.getByLabel('目标名称').fill(title);
+  await page.getByLabel('目标次数').fill('1');
+  await button(page, '创建目标').click();
+  await button(goal, '完成一次').click();
+  await visible(goal.getByText('已达标'));
+  await button(goal, '完成一次').click();
+  await visible(goal.getByText(/超额 1 次/));
+  await button(goal, '历史记录').click();
+  await visible(goal.locator('.goal-history').getByText(/2\/1 次/));
+  await button(goal, '撤销一次').click();
+  await visible(goal.locator('.goal-history').getByText(/1\/1 次/));
+  await summary(goal, '目标设置');
+  await button(goal, '编辑目标').click();
+  await page.getByLabel('目标名称').fill('未保存的草稿');
+  const reload = page.waitForResponse(response => response.url().endsWith('/history'));
+  await refresh(page);
+  await reload;
+  assert.equal(await page.getByLabel('目标名称').inputValue(), '未保存的草稿');
+  await button(page.getByRole('dialog'), '取消').click();
+  await visible(goal.locator('.goal-history').getByText(/1\/1 次/));
+  await selectPage(page, '今日');
+  await visible(goal.getByText(/1\/1 次/));
+  await selectPage(page, '日历');
+  await summary(page, '当期灵活目标');
+  await button(goal, '完成一次').click();
+  await visible(goal.getByText(/超额 1 次/));
+  await selectPage(page, '今日');
+  await visible(goal.getByText(/超额 1 次/));
+  await button(goal, '撤销一次').click();
+  await visible(goal.getByText(/1\/1 次/));
+  await selectPage(page, '目标');
+  await visible(goal.getByText(/1\/1 次/));
+});
+
+test('M08 · account settings refresh without replacing drafts or local appearance', async t => {
+  const phone = await login(t, 'more');
+  const pc = await login(t, 'more', false);
+  for (const page of [phone, pc]) {
+    await summary(page, '通知设置');
+    await visible(button(page, '保存通知设置'));
+  }
+  await phone.getByLabel('启用安静时段').check();
+  await phone.getByLabel('开始时间').fill('23:30');
+  await phone.getByLabel('结束时间').fill('06:30');
+  await button(phone, '保存通知设置').click();
+  await visible(phone.getByText('通知设置已保存。'));
+  await refresh(pc);
+  assert.equal(await pc.getByLabel('开始时间').inputValue(), '23:30');
+  assert.equal(await pc.getByLabel('结束时间').inputValue(), '06:30');
+  await pc.getByLabel('结束时间').fill('08:00');
+  await refresh(pc);
+  await visible(button(pc, '放弃修改并重新读取'));
+  assert.equal(await pc.getByLabel('结束时间').inputValue(), '08:00');
+  await button(pc, '放弃修改并重新读取').click();
+  assert.equal(await pc.getByLabel('结束时间').inputValue(), '06:30');
+  await summary(phone, '外观与交互');
+  await phone.getByLabel('主题').selectOption('dark');
+  await phone.getByLabel('动效').selectOption('minimal');
+  await phone.reload();
+  await visible(phone.locator('html[data-theme=dark][data-motion=minimal]'));
+  assert.equal(await pc.locator('html').getAttribute('data-theme'), null);
+  await summary(phone, '分类与标签');
+  await phone.getByLabel('新标签名称').fill('同步标签');
+  await button(phone, '新建标签').click();
+  const tag = page => page.locator('.taxonomy-item').filter({ hasText: '同步标签' });
+  await button(tag(phone), '归档').click();
+  await summary(phone, '已归档的分类与标签');
+  await visible(button(tag(phone), '恢复'));
+  await refresh(pc);
+  await summary(pc, '分类与标签');
+  await summary(pc, '已归档的分类与标签');
+  await visible(button(tag(pc), '恢复'));
+});
+
+test('M09 · two sessions, concurrent rename and completion, failure recovery and restore', async t => {
+  const phone = await login(t, 'tasks');
+  const pc = await login(t, 'tasks', false);
+  const title = '双端任务';
+  const renamed = '电脑改名';
+  await createTask(phone, title);
+  await refresh(pc);
+  await button(pc, title).click();
+  await pc.getByLabel('任务名称').fill(renamed);
+  await button(phone, '完成任务 ' + title).click();
+  await visible(phone.locator('.task-feedback').getByText('已完成 · ' + title));
+  await refresh(pc);
+  await button(pc, '保存修改').click();
+  await visible(pc.locator('.task-filter-panel').filter({ hasText: renamed }));
+  await refresh(phone, 'online');
+  await phone.getByPlaceholder('搜索任务...').fill(renamed);
+  await visible(button(phone, '撤销完成 ' + renamed));
+  await button(phone, '撤销完成 ' + renamed).click();
+  await visible(button(phone, '完成任务 ' + renamed));
+  await pc.route('**/api/tasks', route => route.abort(), { times: 1 });
+  await refreshFailure(pc);
+  await button(pc, '重新同步').click();
+  await visible(button(pc, '完成任务 ' + renamed));
+  await pc.route('**/api/lightweight-tasks/*', route => route.abort(), { times: 1 });
+  await button(pc, '完成任务 ' + renamed).click();
+  await visible(card(pc, renamed).getByText(/保存结果未确认/));
+  await visible(button(pc, '完成任务 ' + renamed));
+  await button(pc, '任务操作 ' + renamed).click();
+  pc.once('dialog', dialog => dialog.accept());
+  await button(card(pc, renamed), '删除任务').click();
+  await hidden(card(pc, renamed));
+  await selectPage(phone, '更多');
+  await summary(phone, '回收站');
+  const deleted = phone.locator('.task-row').filter({ hasText: renamed });
+  await button(deleted, '恢复').click();
+  await hidden(deleted);
+  await pc.reload();
+  await visible(button(pc, '完成任务 ' + renamed));
+  assert.equal(await card(pc, renamed).count(), 1);
+});
+
+async function refreshFailure(page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await visible(button(page, '重新同步'));
+}
+
+test('M09 · a late background read cannot undo a saved change', async t => {
+  const page = await login(t, 'tasks');
+  const title = '延迟同步';
+  await createTask(page, title);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route('**/api/tasks', async route => {
+    const response = await route.fetch();
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  const result = refresh(page);
+  try {
+    await started.promise;
+    await button(page, '完成任务 ' + title).click();
+    await visible(page.locator('.task-feedback').getByText('已完成 · ' + title));
+  } finally { release.resolve(); }
+  await result;
+  await page.getByPlaceholder('搜索任务...').fill(title);
+  await visible(button(page, '撤销完成 ' + title));
+  assert.equal(await card(page, title).count(), 1);
+});
+
+test('M04–M09 · five pages fit narrow, tablet and desktop viewports', async t => {
+  const page = await login(t, 'today');
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme, reducedMotion: colorScheme === 'dark' ? 'reduce' : 'no-preference' });
+      for (const name of ['今日', '日历', '任务', '目标', '更多']) {
+        await selectPage(page, name);
+        await visible(page.getByRole('main', { name }));
+        assert.equal(await page.locator('.workspace-links a:visible').count(), 5);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        assert.ok(overflow <= 1, name + ' ' + width + ' ' + colorScheme + ' overflow ' + overflow);
+      }
+    }
+  }
+});
+
+test('M07 · task and goal creation keep separate drafts', async t => {
+  const page = await login(t, 'goals');
+  await button(page, '快捷创建').tap();
+  await page.getByLabel('任务名称').fill('任务草稿');
+  await page.keyboard.press('Escape');
+  await button(page, '新建灵活目标').click();
+  assert.equal(await page.getByLabel('目标名称').inputValue(), '');
+  await page.getByLabel('目标名称').fill('目标草稿');
+  await page.keyboard.press('Escape');
+  await button(page, '快捷创建').tap();
+  assert.equal(await page.getByLabel('任务名称').inputValue(), '任务草稿');
+  await page.keyboard.press('Escape');
+  await button(page, '新建灵活目标').click();
+  assert.equal(await page.getByLabel('目标名称').inputValue(), '目标草稿');
+});
+
+test('M09 · visible desktop retrieves the phone change on its next timer tick', async t => {
+  const pc = await login(t, 'tasks', false);
+  await pc.clock.install();
+  await pc.reload();
+  await visible(pc.locator('.tasks-workspace'));
+  await hidden(pc.locator('.today-offline'));
+  const phone = await login(t, 'tasks');
+  const title = '自动同步';
+  await createTask(phone, title);
+  const updated = pc.waitForResponse(origin + '/api/tasks');
+  await pc.clock.fastForward(31000);
+  await updated;
+  await visible(card(pc, title));
+});

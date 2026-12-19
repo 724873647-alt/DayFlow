@@ -30,7 +30,7 @@ export function TaskCard({ task, today, labels, online, onToggle, onEdit, onSche
   }
 
   function start(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== "touch" || !event.isPrimary || busy || task.completed) return;
+    if (event.pointerType !== "touch" || !event.isPrimary || !online || busy || task.completed) return;
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
   }
 
@@ -62,17 +62,17 @@ export function TaskCard({ task, today, labels, online, onToggle, onEdit, onSche
 
   return <article className="task-card" data-completed={task.completed} onPointerDown={start}
     onPointerMove={move} onPointerUp={finish} onPointerCancel={() => { gesture.current = null; }}>
-    <button className="check-button" disabled={busy} aria-label={(task.completed ? "撤销完成 " : "完成任务 ") + task.title}
+    <button className="check-button" disabled={!online || busy} aria-label={(task.completed ? "撤销完成 " : "完成任务 ") + task.title}
       onClick={() => void act(onToggle)}>{task.completed ? <CheckCircle2 size={21} /> : <Circle size={21} />}</button>
     <div className="task-card-content">
       <button className="task-card-title text-button" disabled={busy} onClick={onEdit}>{task.title}</button>
       <div className="task-card-meta">
-        {task.completed ? <span>已完成{task.completedAt ? " · " + localDay(new Date(task.completedAt)) : ""}</span> : <>
+        {task.completed ? <span>已完成{task.completedAt ? " · " + displayDate(localDay(new Date(task.completedAt))) : ""}</span> : <>
           {task.inProgress && <span>进行中</span>}
           <TaskPriority priority={task.priority} />
           {due && <span className={due <= today ? "task-card-emphasis" : undefined}>
-            {due < today ? "逾期" : due === today ? "今天截止" : "截止"} · {due}</span>}
-          <span>{task.plannedDate ? "计划 · " + task.plannedDate : "待安排"}</span>
+            {due < today ? "逾期" : due === today ? "今天截止" : "截止"} · {displayDate(due)}</span>}
+          <span>{task.plannedDate ? "计划 · " + displayDate(task.plannedDate) : "待安排"}</span>
         </>}
         {task.completed
           ? task.actualMinutes != null && <span>实际 {task.actualMinutes} 分钟</span>

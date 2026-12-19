@@ -19,13 +19,13 @@ const appearance = {
   motion: { label: "动效", choices: { minimal: "精简", standard: "标准", enhanced: "增强" } },
 } as const;
 
-export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHelp, taxonomy, trash, capacity, account, onRelated, onSync, syncStatus }: {
+export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHelp, taxonomy, trash, capacity, account, onRelated, onSync, syncStatus, syncFailed, refresh }: {
   api: string; online: boolean; device: ReturnType<typeof useDevicePreferences>;
   onSecretary: () => void; onCreate: () => void; onHelp: () => void;
   taxonomy: ReactNode; trash: ReactNode; capacity: ReactNode; account: ReactNode;
   onRelated: (kind: "task" | "goal") => void;
   onSync: () => Promise<void>;
-  syncStatus: string;
+  syncStatus: string; syncFailed: boolean; refresh: number;
 }) {
   const [open, setOpen] = useState("");
   const [openedNotifications, setOpenedNotifications] = useState(false);
@@ -48,7 +48,7 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
       <h2 id="more-personal">个人空间</h2>
       <button className="more-entry" onClick={onSecretary}>个人秘书</button>
       {section("growth", "成长足迹", online ? <GrowthFootprints api={api} onRelated={onRelated}/> : unavailable, true)}
-      {section("notifications", "通知设置", openedNotifications && <NotificationPreferences api={api} online={online}/>)}
+      {section("notifications", "通知设置", openedNotifications && <NotificationPreferences api={api} online={online} active={open==="notifications"} refresh={refresh}/>)}
     </section>
     <section className="more-group" aria-labelledby="more-preferences">
       <h2 id="more-preferences">偏好与整理</h2>
@@ -75,8 +75,8 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
     <section className="more-group" aria-labelledby="more-system">
       <h2 id="more-system">账户与数据</h2>
       {section("sync", "数据与同步", <>
-        <p className="sync-status"><span aria-hidden="true" className={online ? "status-dot" : "status-dot offline"}/>
-          {online ? "任务服务已连接" : "任务列表尚未同步"}</p>
+        <p className="sync-status"><span aria-hidden="true" className={online && !syncFailed ? "status-dot" : "status-dot offline"}/>
+          {online && !syncFailed ? "任务服务已连接" : "任务列表尚未同步"}</p>
         <button className="text-button" onClick={() => void onSync()}>刷新连接</button>
         {syncStatus && <p role="status">{syncStatus}</p>}
         {account}
@@ -90,7 +90,10 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
   </section>;
 }
 
-function NotificationPreferences({ api, online }: { api: string; online: boolean }) {
+function NotificationPreferences({ api, online, active, refresh }: {
+  api: string; online: boolean; active: boolean; refresh: number;
+}) {
+  const [dirty, setDirty] = useState(false);
   const [draft, setDraft] = useState<NotificationSettings>();
   const [revision, reload] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -98,7 +101,7 @@ function NotificationPreferences({ api, online }: { api: string; online: boolean
   const [saved, setSaved] = useState(false);
   const url = api + "/notification-settings";
   useEffect(() => {
-    if (!online) return;
+    if (!online || !active || dirty || saving) return;
     const abort = new AbortController();
     setError("");
     fetch(url, { signal: abort.signal, cache: "no-store" }).then(async response => {
@@ -111,7 +114,7 @@ function NotificationPreferences({ api, online }: { api: string; online: boolean
       });
     }).catch(() => { if (!abort.signal.aborted) setError("无法读取通知设置。"); });
     return () => abort.abort();
-  }, [online, revision, url]);
+  }, [online, active, refresh, dirty, saving, revision, url]);
 
   async function save(settings: NotificationSettings) {
     setSaving(true);
@@ -124,6 +127,7 @@ function NotificationPreferences({ api, online }: { api: string; online: boolean
       });
       if (!response.ok) throw Error();
       setDraft((await response.json()).settings);
+      setDirty(false);
       setSaved(true);
     } catch { setError("保存失败，请重试。"); }
     finally { setSaving(false); }
@@ -133,7 +137,7 @@ function NotificationPreferences({ api, online }: { api: string; online: boolean
     <p className="muted">设置随账户同步。通知投递将在阶段 05 开放。</p>
     {error && <p role="alert">{error} {!draft && <button className="text-button" onClick={() => reload(value => value + 1)}>重试</button>}</p>}
     {!online ? <p>连接数据库后可修改通知设置。</p> : !draft ? !error && <p role="status">正在读取通知设置…</p> :
-      <form onChange={() => setSaved(false)} onSubmit={event => { event.preventDefault(); void save(draft); }}>
+      <form onChange={() => {setDirty(true);setSaved(false);}} onSubmit={event => { event.preventDefault(); void save(draft); }}>
         <fieldset disabled={saving}>
           <legend>通知偏好</legend>
           {(["tasks", "goals", "projects", "quiet"] as const).map((key, index) => <label className="more-check" key={key}>
@@ -151,6 +155,9 @@ function NotificationPreferences({ api, online }: { api: string; online: boolean
           <button className="primary-button" disabled={draft.quiet && draft.start === draft.end}>{saving ? "保存中…" : "保存通知设置"}</button>
         </fieldset>
       </form>}
+    {dirty && !saving && <p className="muted">有未保存的修改。
+      <button className="text-button" onClick={() => {setDirty(false);setDraft(undefined);}}>放弃修改并重新读取</button>
+    </p>}
     {saved && <p role="status">通知设置已保存。</p>}
   </>;
 }

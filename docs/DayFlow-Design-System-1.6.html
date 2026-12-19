@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.6 · 04-14 移动端联合验收</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+progress{width:100%;height:.65rem;accent-color:var(--accent);margin-top:.45rem}
+button,select,textarea{font:inherit;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:.65rem;min-height:44px;padding:.42rem .8rem}
+button,select,summary{cursor:pointer}select[data-status=通过]{border-color:var(--accent);color:var(--accent)}
+select[data-status=有问题],select[data-status=受阻]{border-color:#c87941}
+textarea{display:block;width:100%;resize:vertical;margin:.45rem 0 1rem}
+button{color:white;background:#12664f;border:0}output{font-weight:600}
+details{margin-top:1.4rem}summary{font-weight:650}details h3{margin-top:1.2rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <strong>DayFlow　/　04-14　·　OPPO × Windows</strong>
+  <h1>移动端联合验收</h1>
+  <p>一次连接，两端 Chrome 均打开 http://127.0.0.1:5188，使用本次终端显示的账号和临时口令登录。只操作本轮新增的验收数据。服务最长运行 60 分钟。</p>
+</header>
+<form autocomplete="off">
+  <section>
+    <div class="row"><h2>六项检查，一次反馈</h2><output id="count" aria-live="polite">已记录 0 / 6</output></div>
+    <progress max="6" value="0" aria-label="已记录数"></progress>
+    <small>结果只保留在当前页，刷新或关闭前请复制。请勿填写密码、连接串或私人任务。</small>
+  </section>
+    <article>
+      <div class="row"><h3><span>M04</span> 手机手势</h3>
+        <select aria-label="M04 手机手势 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>长按底栏加号约半秒，看到「智能录入」就关闭。轻点加号新建「联测任务」，只填名称。到「任务」页，从卡片中间左滑，选一个有空余时间的未来工作日并保存。再右滑完成。</p><p class="expected">纵向滚动不会误触。选日后中文日期清楚，完成后能看到撤销入口。</p>
+    </article>
+    <article>
+      <div class="row"><h3><span>M05</span> 今日与日历</h3>
+        <select aria-label="M05 今日与日历 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>在「今日」展开「今日实际完成」。到「日历」的「计划执行」日视图，选刚才的未来日期。</p><p class="expected">今天的实际记录有「联测任务」，今日计划没有它。未来计划日的任务仍在，已打勾并有删除线。</p>
+    </article>
+    <article>
+      <div class="row"><h3><span>M06</span> 项目旅程</h3>
+        <select aria-label="M06 项目旅程 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>在「目标」新建「联测项目」，添加一个子任务。点「下一步」下的任务名，勾选该子任务，再点「撤销」。</p><p class="expected">页面停在项目内并定位到该任务，进度从 0/1 到 1/1 再回到 0/1。</p>
+    </article>
+    <article>
+      <div class="row"><h3><span>M07</span> 灵活目标</h3>
+        <select aria-label="M07 灵活目标 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>回到「目标」页的灵活目标区域，新建「联测目标」，目标次数填 1。连做两次「完成一次」，打开历史，再点「撤销一次」。</p><p class="expected">第二次登记显示超额 1 次。撤销后仍已达标，历史与卡片都是 1/1。</p>
+    </article>
+    <article>
+      <div class="row"><h3><span>M08</span> 账户与设备偏好</h3>
+        <select aria-label="M08 账户与设备偏好 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>手机「更多」中切换主题，打开「成长足迹」看本轮记录。记下「通知设置」里原来的任务开关，切换后保存。</p><p class="expected">主题切换正常，足迹包含本轮任务或目标，通知设置提示已保存。无需等待真实推送。</p>
+    </article>
+    <article>
+      <div class="row"><h3><span>M09</span> 两端同步</h3>
+        <select aria-label="M09 两端同步 结果"><option>未测</option><option>通过</option><option>有问题</option><option>受阻</option></select>
+      </div>
+      <p>电脑切回 DayFlow，查看通知开关和主题，搜索「联测任务」并撤销完成。手机切出 Chrome 再切回，查看任务。最后恢复原先的主题和通知开关。</p><p class="expected">通知开关随账户更新，手机主题不改变电脑偏好。手机上任务恢复待办，仍在原计划日且只有一条。</p>
+    </article>
+  <section>
+    <label for="notes">异常或体验意见（选填）</label>
+    <textarea id="notes" rows="3" placeholder="写下编号、操作和实际看到的现象即可。"></textarea>
+    <label for="report">汇总结果</label>
+    <textarea id="report" rows="6" readonly></textarea>
+    <div class="row"><button id="copy" type="button">复制整份结果</button><output id="message" aria-live="polite"></output></div>
+    <p>遇到问题可继续检查独立项目，受影响的项目标为「受阻」。复制整份结果后到启动服务的 PowerShell 输入 q 并回车，等服务关闭后拔线并关闭 USB 调试。无需逐项回复。</p>
+  </section>
+</form>
+<details>
+  <summary>DayFlow 设计规范 1.6 · 04-14 移动端联合验收</summary>
+    <p>基线 650f909。用户反馈逐项人工确认耗时。M04 至 M09 在同一版本开发、回归，最后只进行一次 Windows 与 OPPO 联合验收。1.5 已签收的日历专项保持关闭。</p>
+    <h3>M04-01 任务手势和反馈</h3>
+    <p>任务卡在未同步时可能仅在本机改变完成状态。完成、撤销、改期均以服务端结果为准。未确认时保留原状态，允许核对后重试。横滑让出纵向滚动，右滑完成，左滑改期，保留按钮和菜单。计划、截止与完成日期按中文年月日显示。</p>
+    <h3>M05-01 今日工作台</h3>
+    <p>未安排任务的「安排今天」复用日历的改期校验。容量不足或项目状态不允许时保留原安排并说明原因。今日计划按计划日计数，实际按完成日计数，撤销同步更新。提前完成的任务仍可在原计划日找到勾选标记。</p>
+    <h3>M06-01 项目旅程</h3>
+    <p>「下一步」的页内锚点与主导航冲突。点击后在当前项目定位并聚焦对应子任务，不切换主页面，不改变完成状态。保留进度、撤销、暂停、继续、归档与恢复。</p>
+    <h3>M07-01 灵活目标</h3>
+    <p>手机从目标页可直接新建灵活目标。今日、日历和目标页共享真实进度。跨页登记或撤销后更新次数与历史。切回前台更新数据时保留正在编辑的内容和展开的历史，不重播庆祝。</p>
+    <h3>M08-01 更多与设置</h3>
+    <p>通知设置跟随账户更新，未保存的编辑优先保留。主题、字号、密度与动效仍由当前浏览器保存。成长足迹、标签和回收站继续使用真实数据。实际推送留在阶段 05。</p>
+    <h3>M09-01 跨设备一致性</h3>
+    <p>两端分别登录。切回前台、网络恢复和手动刷新时重新读取数据。避免旧请求覆盖刚完成的写入。连接失败可重试，页面不会把本机临时更改当作已同步。验收沿用 04-12 的 USB 服务和独立验收库，智能录入只检查入口。</p>
+    <h3>验证状态</h3>
+    <p>开发前基线通过 120 项 Vitest、5 项连接测试和生产构建。新版自动验证覆盖 123 项 Vitest、5 项连接测试、10 项 Chromium 浏览器测试和生产构建。浏览器测试使用隔离 PostgreSQL 和独立登录会话，含模拟触摸与网络失败。OPPO 和 Windows 联合人工验收待用户签收。</p>
+    <h3>联测补充</h3>
+    <p>M05-02 长列表中安排失败的提示应紧邻操作位置。M07-02 新建普通任务和新建灵活目标各保留自己的标题、估时、分类、标签及重试标识，切换入口不会把两份草稿混在一起。M09-02 编辑任务只提交有修改的字段，电脑改名时不回写手机刚更新的完成状态。页面可见时每 30 秒检查一次，隐藏时暂停定时检查。手动刷新显示任务列表的读取结果。后台读取失败提供重新同步入口。</p>
+</details>
+</main>
+<script>
+const choices = [...document.querySelectorAll('select')];
+const report = document.getElementById('report');
+const message = document.getElementById('message');
+function update() {
+  const count = choices.filter(item => item.value !== '未测').length;
+  const passed = choices.filter(item => item.value === '通过').length;
+  document.getElementById('count').textContent = '已记录 ' + count + ' / 6';
+  document.querySelector('progress').value = count;
+  message.textContent = '';
+  const lines = ['DayFlow 04-14 联合验收 · 通过 ' + passed + ' / 6'];
+  for (const item of choices) {
+    item.dataset.status = item.value;
+    lines.push(item.closest('article').querySelector('h3').textContent + '　' + item.value);
+  }
+  const notes = document.getElementById('notes').value.trim();
+  if (notes) lines.push('补充反馈　' + notes);
+  report.value = lines.join('\n');
+}
+document.querySelector('form').addEventListener('input', update);
+document.getElementById('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(report.value);
+    message.textContent = '已复制，可一次粘贴反馈。';
+  } catch {
+    report.select();
+    message.textContent = '已选中全文，请按 Ctrl+C 复制。';
+  }
+});
+update();
+</script>
+</body>
+</html>

@@ -14,17 +14,20 @@ type GoalConfig = TaskClassification & {
 type Goal = GoalConfig & { completedCount: number; periodStart: string; canRecord: boolean };
 type History = { periodStart: string; completedCount: number; targetCount: number | null; cycle: Cycle | null };
 
-export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged, todayView }: {
+export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged, todayView, refresh, onCreate }: {
   api: string; online: boolean; date: string; unknown: number; taxonomy: Taxonomy; tagPending: boolean;
+  refresh: number; onCreate?: () => void;
   onCreateTag: (name: string) => Promise<Tag>; onChanged: () => void; todayView?: boolean;
 }) {
   const [goals, setGoals] = useState<Goal[]>([]);
   const [editing, setEditing] = useState<GoalConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [notice, setNotice] = useState("");
   const [activity, setActivity] = useState<{ id: string; count: number; achievement: boolean }>();
   const locked = useRef(false);
+  const background = useRef<AbortController>();
   const [history, setHistory] = useState<{ id: string; rows: History[] } | null>(null);
   const [pastGoals, setPastGoals] = useState<Pick<Goal, "id" | "title">[] | null>(null);
   const base = api + "/flexible-goals";
@@ -40,15 +43,26 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     if (!signal?.aborted) setGoals(data.goals);
   }
 
+  // Refresh data in place so focus changes do not discard an editor or an expanded history.
   useEffect(() => {
-    if (!online) return;
+    if (!online || locked.current) return;
     const controller = new AbortController();
-    void load(controller.signal).catch(error => { if (!controller.signal.aborted) setError(error.message); });
+    background.current = controller;
+    const { signal } = controller;
+    const requests = [load(signal)];
+    if (history) requests.push(showHistory(history.id, signal));
+    if (pastGoals) requests.push(loadPast(signal));
+    void Promise.all(requests).then(() => {
+      if (!signal.aborted) setReadError("");
+    }).catch(() => {
+      if (!signal.aborted) setReadError("目标同步失败，请稍后重试。");
+    });
     return () => controller.abort();
-  }, [base, online, date]);
+  }, [base, online, date, refresh]);
 
   async function run(operation: () => Promise<void>) {
     if (locked.current) return;
+    background.current?.abort();
     locked.current = true;
     setBusy(true);
     setError("");
@@ -84,17 +98,26 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     }
   }
 
-  async function showHistory(id: string) {
-    const data = await read(await fetch(base + "/" + id + "/history", { cache: "no-store" }));
-    setHistory({ id, rows: data.history });
+  async function showHistory(id: string, signal?: AbortSignal) {
+    const data = await read(await fetch(base + "/" + id + "/history", { cache: "no-store", signal }));
+    if (!signal?.aborted) setHistory({ id, rows: data.history });
+  }
+
+  async function loadPast(signal?: AbortSignal) {
+    const data = await read(await fetch(base + "/past", { cache: "no-store", signal }));
+    if (!signal?.aborted) setPastGoals(data.goals);
   }
 
   if (!online) return null;
   return <section className={"flexible-section" + (todayView ? " today-goals today-card" : "")}>
-    <h2>灵活目标</h2>
+    <div className="goal-heading">
+      <h2>灵活目标</h2>
+      {onCreate && <button className="primary-button" disabled={busy} onClick={onCreate}>新建灵活目标</button>}
+    </div>
+    {readError && <p role="alert">{readError}</p>}
     {error && <p role="alert">{error}</p>}
     <div role="status">{notice}</div>
-    {!goals.length && <p className="muted">暂无灵活目标，可通过新建任务添加。</p>}
+    {!goals.length && <p className="muted">暂无灵活目标，可在目标页新建。</p>}
     {goals.map(goal => <div key={goal.id} className="flexible-card">
       <strong>{goal.title}</strong>
       <p>{cycles[goal.cycle]} · {goal.completedCount}/{goal.targetCount} 次
@@ -113,7 +136,7 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
         <button className="text-button" disabled={busy || !goal.canRecord || goal.completedCount === 0}
           onClick={() => void run(() => progress(goal, -1))}>撤销一次</button>
         <button className="text-button" disabled={busy} aria-expanded={history?.id === goal.id} onClick={() => {
-          if (history?.id === goal.id) setHistory(null);
+          if (history?.id === goal.id) { background.current?.abort(); setHistory(null); }
           else void run(() => showHistory(goal.id));
         }}>历史记录</button>
       </div>
@@ -144,17 +167,15 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     {!todayView && <>
       <button className="text-button" disabled={busy} aria-expanded={pastGoals !== null} onClick={() => {
         if (pastGoals !== null) {
+          background.current?.abort();
           setPastGoals(null);
           setHistory(null);
-        } else void run(async () => {
-          const data = await read(await fetch(base + "/past", { cache: "no-store" }));
-          setPastGoals(data.goals);
-        });
+        } else void run(() => loadPast());
       }}>已结束和已删除的目标</button>
       {pastGoals?.length === 0 && <p className="muted">暂无历史目标。</p>}
       {pastGoals?.map(goal => <div className="flexible-card" key={goal.id}>
         <button className="text-button" disabled={busy} aria-expanded={history?.id === goal.id} onClick={() => {
-          if (history?.id === goal.id) setHistory(null);
+          if (history?.id === goal.id) { background.current?.abort(); setHistory(null); }
           else void run(() => showHistory(goal.id));
         }}>{goal.title}</button>
         {history?.id === goal.id && <GoalHistory rows={history.rows}/>}
@@ -162,6 +183,7 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     </>}
     {editing && <GoalEditor goal={editing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
       onClose={() => setEditing(null)} onSave={async body => {
+        background.current?.abort();
         const data = await patch(editing.id, body);
         setEditing(null);
         setNotice(data.effectiveDate ? `新周期设置从 ${data.effectiveDate} 起生效。` : "");
