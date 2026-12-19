@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {calendarDate,calendarTasks,calendarRange,compactCalendarCaption,footprintLevel,navigateCalendar} from "./calendar-data";
+import {compareCalendarTasks,displayDate,calendarDate,calendarTasks,calendarRange,compactCalendarCaption,footprintLevel,navigateCalendar} from "./calendar-data";
 import type {Task} from "./App";
 const task=(id:string,patch:Partial<Task>={}):Task=>({id,title:id,priority:"medium",completed:false,category:"工作",createdAt:"2026-12-01T00:00:00Z",dueDate:null,...patch});
 describe("calendar dates",()=>{
@@ -78,4 +78,18 @@ describe("calendar navigation and footprints", () => {
  it("keeps empty dates neutral and saturates the busiest dates", () => {
   expect([0,1,2,3,9].map(footprintLevel)).toEqual([0,1,2,3,3]);
  });
+});
+
+describe("calendar presentation", () => {
+  it("formats local date keys without UTC conversion", () => {
+    expect(displayDate("2028-02-29")).toBe("2028年2月29日");
+    expect(displayDate("2026-01-03T00:00:00Z")).toBe("2026年1月3日");
+  });
+  it("sorts actual by instant newest first, keeping plan priority and stable ties", () => {
+    const early = task("early", { priority: "high", completedAt: "2026-12-06T15:00:00+02:00" });
+    const late = task("late", { priority: "low", completedAt: "2026-12-06T14:00:00Z" });
+    expect(compareCalendarTasks(early, late, "actual")).toBeGreaterThan(0);
+    expect(compareCalendarTasks(early, late, "plan")).toBeLessThan(0);
+    expect(compareCalendarTasks(early, {...late, completedAt: early.completedAt}, "actual")).toBe(0);
+  });
 });

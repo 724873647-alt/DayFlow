@@ -1,9 +1,10 @@
+import { CalendarDateInput } from "./CalendarDateInput";
 import { TaskActions } from "./TaskActions";
 import { TaskPriority, dateConflict, conflictMessage } from "./TaskPriority";
 import { useRef, useState, type PointerEvent } from "react";
 import { CalendarDays, CheckCircle2, Circle } from "lucide-react";
 import type { Task } from "./App";
-import { localDay, offsetDay } from "./calendar-data";
+import { displayDate, localDay, offsetDay } from "./calendar-data";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
 import "./task-card.css";
 
@@ -116,8 +117,8 @@ export function TaskScheduleDialog({ task, today, onSave, onClose }: {
   return <WorkspaceDialog label={"改期 " + task.title} variant="modal taxonomy-modal task-schedule"
     onClose={() => { if (!locked.current) onClose(); }}>
     <form onSubmit={event => { event.preventDefault(); void save(destination); }}>
-      <h3>改期</h3><p>{task.title} · {task.plannedDate ?? "待安排"}</p>
-      <label>目标日期<input type="date" required min={today} data-initial-focus value={destination}
+      <h3>改期</h3><p>{task.title} · {task.plannedDate ? displayDate(task.plannedDate) : "待安排"}</p>
+      <label className="schedule-date-label">目标日期<CalendarDateInput required min={today} data-initial-focus value={destination}
         disabled={busy} onChange={event => setDestination(event.target.value)} /></label>
       {dateConflict(destination, task.dueDate) && <p role="alert">{conflictMessage}</p>}
       <div className="task-schedule-actions">

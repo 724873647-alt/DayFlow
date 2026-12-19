@@ -69,3 +69,16 @@ export function compactCalendarCaption(mode: CalendarPeriod, start: string, end:
   const lastMonth = year === endYear && month === endMonth ? "" : `${endMonth}月`;
   return `${first} – ${lastYear}${lastMonth}${endDay}日`;
 }
+
+export function displayDate(value: string) {
+  const day = value.slice(0, 10);
+  return compactCalendarCaption("day", day, day);
+}
+
+const priority = { high: 0, medium: 1, low: 2 };
+
+export function compareCalendarTasks(a: Task, b: Task, view: CalendarView) {
+  if (view === "plan") return priority[a.priority] - priority[b.priority];
+  // calendarDate excludes missing and invalid completion timestamps before grouping.
+  return Date.parse(b.completedAt!) - Date.parse(a.completedAt!);
+}

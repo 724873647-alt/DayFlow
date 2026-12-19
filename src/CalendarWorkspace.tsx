@@ -1,3 +1,4 @@
+import { CalendarDateInput } from "./CalendarDateInput";
 import { TaskActions } from "./TaskActions";
 import { TaskPriority, dateConflict, conflictMessage } from "./TaskPriority";
 import { useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent } from "react";
@@ -6,7 +7,7 @@ import type { Task } from "./App";
 import { FlexibleGoals } from "./FlexibleGoals";
 import type { Tag, Taxonomy } from "./TaskTaxonomy";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
-import { calendarDate, calendarRange, compactCalendarCaption, footprintLevel, navigateCalendar, offsetDay, type CalendarPeriod, type CalendarView } from "./calendar-data";
+import { compareCalendarTasks, displayDate, calendarDate, calendarRange, compactCalendarCaption, footprintLevel, navigateCalendar, offsetDay, type CalendarPeriod, type CalendarView } from "./calendar-data";
 import "./calendar.css";
 
 type Props = {
@@ -46,7 +47,7 @@ type Proposal = {
 
 const periods = { day: "日", week: "周", month: "月" };
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
-const priority = { high: 0, medium: 1, low: 2 };
+
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const dateLabel = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric", weekday: "long" });
 const monthLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long" });
@@ -97,7 +98,7 @@ export function CalendarWorkspace({
       day.push(task);
       grouped.set(date, day);
     }
-    for (const day of grouped.values()) day.sort((a, b) => priority[a.priority] - priority[b.priority]);
+    for (const day of grouped.values()) day.sort((a, b) => compareCalendarTasks(a, b, calendarView));
     return grouped;
   }, [tasks, calendarView]);
   const rangeKey = start + ":" + end;
@@ -322,8 +323,8 @@ export function CalendarWorkspace({
         <div>
           {plan && <TaskPriority priority={task.priority} />}
           {plan && task.inProgress && <small>进行中</small>}
-          {plan && task.plannedDate && !dates.includes(task.plannedDate) && <small>计划 {task.plannedDate}</small>}
-          {plan && task.dueDate && <small>截止 {task.dueDate.slice(0, 10)}</small>}
+          {plan && task.plannedDate && !dates.includes(task.plannedDate) && <small>计划 {displayDate(task.plannedDate)}</small>}
+          {plan && task.dueDate && <small>截止 {displayDate(task.dueDate)}</small>}
           {plan && task.estimatedMinutes != null && <small>预计 {task.estimatedMinutes} 分钟</small>}
           {!plan && task.completedAt && <small>完成于 {completionTime.format(new Date(task.completedAt))}</small>}
         </div>
@@ -354,8 +355,8 @@ export function CalendarWorkspace({
     task.plannedDate === undo.task.plannedDate);
 
   return <section className="calendar-workspace">
-    <div className="page-heading"><h1>日历</h1></div>
-    <div className="calendar-controls">
+    <div className="page-heading"><h1>日历</h1>
+
       <div className="calendar-controls-row" role="group" aria-label="日历视图">
         {(["plan", "actual"] as const).map(view => <button key={view} type="button" disabled={busy}
           aria-pressed={calendarView === view} className={calendarView === view ? "primary-button" : "text-button"}
@@ -363,11 +364,13 @@ export function CalendarWorkspace({
           {view === "plan" ? "计划执行" : "实际完成"}
         </button>)}
       </div>
+    </div>
+    <div className="calendar-controls">
       <div className="calendar-controls-row" role="group" aria-label="日历周期">
         {(["day", "week", "month"] as const).map(period => <button key={period} type="button" disabled={busy}
           aria-pressed={mode === period} className={mode === period ? "primary-button" : "text-button"}
           onClick={() => { setMode(period); goTo(anchor); }}>{periods[period]}</button>)}
-        <input aria-label="查看日期" type="date" disabled={busy} value={anchor}
+        <CalendarDateInput aria-label="查看日期" disabled={busy} value={anchor}
           onChange={event => { if (event.target.value && /^\d{4}-\d{2}-\d{2}$/.test(event.target.value)) goTo(event.target.value); }} />
       </div>
     </div>
@@ -466,14 +469,14 @@ export function CalendarWorkspace({
               const checked = event.target.checked;
               setSelected(old => checked ? [...old, move.id] : old.filter(id => id !== move.id));
             }} />
-          {move.title}：{move.from ?? "未安排"} → {move.to}（{move.minutes} 分钟）
+          {move.title}：{move.from ? displayDate(move.from) : "未安排"} → {displayDate(move.to)}（{move.minutes} 分钟）
         </label>)}
         {!proposal.moves.length && <p>暂无日期调整建议</p>}
         {proposal.unplaced.map(move => <p key={move.id}>{move.title}：{move.reason}</p>)}
         {!!proposal.reservations?.length && <details>
           <summary>灵活目标预留 · {proposal.reservations.reduce((sum, goal) => sum + goal.reservedMinutes, 0)} 分钟</summary>
           {proposal.reservations.map((goal, index) => <p key={index}>
-            {goal.title} · {goal.periodStart} 起 · 剩余 {goal.remaining} 次 · 剩余预计 {goal.minutes} 分钟
+            {goal.title} · {displayDate(goal.periodStart)} 起 · 剩余 {goal.remaining} 次 · 剩余预计 {goal.minutes} 分钟
             · 本查看范围预留约 {goal.reservedMinutes} 分钟 · {goal.reason}
           </p>)}
           <small>仅用于容量估算，不代表固定执行日期。</small>
@@ -481,7 +484,7 @@ export function CalendarWorkspace({
         {proposal.days?.map(day => {
           const load = proposal.moves.filter(move => !selected.includes(move.id)).reduce((sum, move) =>
             sum - (move.to === day.date ? move.minutes : 0) + (move.from === day.date ? move.minutes : 0), day.load);
-          return load > day.budget ? <p key={day.date} role="status">{day.date} 安排较满，请调整所选任务。</p> : null;
+          return load > day.budget ? <p key={day.date} role="status">{displayDate(day.date)} 安排较满，请调整所选任务。</p> : null;
         })}
         <div className="calendar-planning-actions">
           <button className="primary-button" disabled={busy || !selected.length} onClick={applyMoves}>确认所选调整</button>
@@ -492,9 +495,9 @@ export function CalendarWorkspace({
     {schedule && <WorkspaceDialog label={"改期 " + schedule.title} variant="modal" onClose={() => { if (!lock.current) setSchedule(null); }}>
       <div className="calendar-schedule">
         <h2>改期</h2>
-        <p>{schedule.title} · {schedule.plannedDate ?? "待安排"}</p>
+        <p>{schedule.title} · {schedule.plannedDate ? displayDate(schedule.plannedDate) : "待安排"}</p>
         <form onSubmit={event => { event.preventDefault(); moveTask(schedule, destination); }}>
-          <label>目标日期<input type="date" data-initial-focus required min={today}
+          <label className="schedule-date-label">目标日期<CalendarDateInput data-initial-focus required min={today}
             value={destination} disabled={busy} onChange={event => setDestination(event.target.value)} /></label>
           {dateConflict(destination, schedule.dueDate) && <p role="alert">{conflictMessage}</p>}
       <div className="calendar-schedule-actions">
