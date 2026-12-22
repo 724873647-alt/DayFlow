@@ -1,6 +1,7 @@
 import { taskId } from './task-id';
-import { useEffect, useRef, useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ListState } from "./GoalsWorkspace";
+import { Plus, Sparkles } from "lucide-react";
 import { playActionSound } from "./device-feedback";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
@@ -14,12 +15,33 @@ type GoalConfig = TaskClassification & {
 type Goal = GoalConfig & { completedCount: number; periodStart: string; canRecord: boolean };
 type History = { periodStart: string; completedCount: number; targetCount: number | null; cycle: Cycle | null };
 
-export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged, todayView, refresh, onCreate }: {
+type CurrentGoalsProps = Omit<Parameters<typeof FlexibleGoals>[0], "unknown" | "onChanged"> & { onChanged?: () => void };
+
+export function CurrentGoals({ onChanged = () => {}, ...props }: CurrentGoalsProps) {
+  const [unknown, setUnknown] = useState(30);
+  useEffect(() => {
+    if (!props.online) return;
+    const controller = new AbortController();
+    fetch(props.api + "/capacity-preferences", { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (data && !controller.signal.aborted) setUnknown(data.preferences.unknown); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [props.api, props.online, props.refresh]);
+  return <FlexibleGoals {...props} unknown={unknown} onChanged={onChanged}/>;
+}
+
+export function FlexibleGoals({
+  api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged,
+  todayView, refresh, onCreate, onListState, intro,
+}: {
   api: string; online: boolean; date: string; unknown: number; taxonomy: Taxonomy; tagPending: boolean;
   refresh: number; onCreate?: () => void;
+  onListState?: (state: ListState) => void; intro?: ReactNode;
   onCreateTag: (name: string) => Promise<Tag>; onChanged: () => void; todayView?: boolean;
 }) {
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<GoalConfig | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,8 +61,12 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
   }
 
   async function load(signal?: AbortSignal) {
-    const data = await read(await fetch(base + "?date=" + encodeURIComponent(date), { cache: "no-store", signal }));
-    if (!signal?.aborted) setGoals(data.goals);
+    const url = base + "?date=" + encodeURIComponent(date) + (onListState ? "&checkHistory=true" : "");
+    const data = await read(await fetch(url, { cache: "no-store", signal }));
+    if (signal?.aborted) return;
+    setGoals(data.goals);
+    setLoaded(true);
+    onListState?.(data.goals.length ? "populated" : data.hasPastGoals ? "past" : "empty");
   }
 
   // Refresh data in place so focus changes do not discard an editor or an expanded history.
@@ -49,7 +75,10 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
     const controller = new AbortController();
     background.current = controller;
     const { signal } = controller;
-    const requests = [load(signal)];
+    const requests = [load(signal).catch(cause => {
+      if (!signal.aborted) onListState?.("failed");
+      throw cause;
+    })];
     if (history) requests.push(showHistory(history.id, signal));
     if (pastGoals) requests.push(loadPast(signal));
     void Promise.all(requests).then(() => {
@@ -111,13 +140,17 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
   if (!online) return null;
   return <section className={"flexible-section" + (todayView ? " today-goals today-card" : "")}>
     <div className="goal-heading">
-      <h2>灵活目标</h2>
-      {onCreate && <button className="primary-button" disabled={busy} onClick={onCreate}>新建灵活目标</button>}
+      {onCreate ? <h1>我的灵活目标</h1> : <h2>灵活目标</h2>}
+      {onCreate && <button className="primary-button" disabled={busy} onClick={onCreate}>
+        <Plus size={17} aria-hidden="true"/>新建灵活目标
+      </button>}
     </div>
+    {intro}
     {readError && <p role="alert">{readError}</p>}
     {error && <p role="alert">{error}</p>}
     <div role="status">{notice}</div>
-    {!goals.length && <p className="muted">暂无灵活目标，可在目标页新建。</p>}
+    {loaded && !goals.length && !intro && !readError &&
+      <p className="muted">{onCreate ? "暂无当期灵活目标。" : "暂无灵活目标，可在目标页新建。"}</p>}
     {goals.map(goal => <div key={goal.id} className="flexible-card">
       <strong>{goal.title}</strong>
       <p>{cycles[goal.cycle]} · {goal.completedCount}/{goal.targetCount} 次
@@ -164,7 +197,7 @@ export function FlexibleGoals({ api, online, date, unknown, taxonomy, tagPending
         </div>
       </details>
     </div>)}
-    {!todayView && <>
+    {!todayView && !intro && <>
       <button className="text-button" disabled={busy} aria-expanded={pastGoals !== null} onClick={() => {
         if (pastGoals !== null) {
           background.current?.abort();

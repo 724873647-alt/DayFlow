@@ -5,6 +5,7 @@ import { TaskPriority } from "./TaskPriority";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, Circle, CircleCheck, PartyPopper, Plus } from "lucide-react";
 import { WorkspaceDialog } from "./WorkspaceNavigation";
+import type { GoalDestination, ListState } from "./GoalsWorkspace";
 import type { Task } from "./App";
 import { ClassificationFields, type Tag, type TaskClassification, type Taxonomy } from "./TaskTaxonomy";
 import { projectJourney, type JourneyTask } from "./project-journey";
@@ -28,17 +29,21 @@ type ProjectDetail = {
 };
 type ProjectDraft = TaskClassification & { title: string; goal: string; targetDate: string; status: Status };
 
-export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, online, today, tasks, taxonomy, tagPending, onCreateTag, onReload, onEditTask, onPatch, renderPlan, children }: {
-  createRequest?: number; onCreateRequestHandled?: () => void;
+export function ProjectsView({
+  destination: goalsDestination, selected, onSelect, onListState, api, online, today, tasks, taxonomy,
+  tagPending, onCreateTag, onReload, onEditTask, onPatch, renderPlan, intro,
+}: {
+  destination?: GoalDestination; selected: string | null; onSelect: (id: string | null) => void;
+  onListState: (state: ListState) => void;
   api: string; online: boolean; today: string; tasks: Task[]; taxonomy: Taxonomy; tagPending: boolean; onCreateTag: (name: string) => Promise<Tag>;
   onReload: () => Promise<void>; onEditTask: (task: Task) => void;
-  children: ReactNode;
+  intro: ReactNode;
   onPatch: (id: string, patch: Record<string, unknown>) => Promise<Task>;
   renderPlan: (id: string, target: string | null) => ReactNode;
 }) {
   const [view, setView] = useState<View>("active");
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [detail, setDetail] = useState<ProjectDetail | null>(null);
   const [editor, setEditor] = useState<Project | "new" | null>(null);
   const [decision, setDecision] = useState<{ kind: "complete" | "delete"; requestId: string } | null>(null);
@@ -55,8 +60,10 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
   const [feedback, setFeedback] = useState<{ text: string; celebration?: boolean; undo?: () => Promise<void> }>();
   const locked = useRef(false);
   useEffect(() => {
-    if (createRequest && online) { setEditor("new"); onCreateRequestHandled?.(); }
-  }, [createRequest, online, onCreateRequestHandled]);
+    if (!online) return;
+    if (goalsDestination === "new-project") setEditor("new");
+    if (goalsDestination === "projects") setView("active");
+  }, [goalsDestination, online]);
 
   async function request(path: string, method = "GET", body?: object, signal?: AbortSignal) {
     const response = await fetch(api + path, {
@@ -75,12 +82,19 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
     request(path, "GET", undefined, controller.signal).then(data => {
       if (controller.signal.aborted) return;
       if (selected) setDetail(data);
-      else setProjects(data.projects);
-    }).catch(cause => {
-      if (!controller.signal.aborted) setError(cause.message);
+      else {
+        setError("");
+        setProjects(data.projects);
+        setLoaded(true);
+        if (view === "active") onListState(data.projects.length ? "populated" : data.hasPastProjects ? "past" : "empty");
+      }
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      if (!selected && view === "active") onListState("failed");
+      setError("项目同步失败，请稍后重试。");
     });
     return () => controller.abort();
-  }, [api, online, selected, view, tasks, version]);
+  }, [api, online, selected, view, tasks, version, onListState]);
 
   async function mutate(path: string, method: string, body?: object, refreshTasks = false) {
     setMutating(true);
@@ -108,7 +122,8 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
 
   function open(id: string | null) {
     window.scrollTo(0, 0);
-    setSelected(id);
+    onSelect(id);
+    setLoaded(false);
     setDetail(null);
     setTitle("");
     setExistingTask("");
@@ -156,12 +171,13 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
   const steps = journey.steps.sort((a, b) => rank(a.task) - rank(b.task));
   const completeProject = () => setDecision({ kind: "complete", requestId: taskId() });
 
-  return <><section className={selected ? "projects-view project-detail" : "projects-view"}>
-    {!selected && <div className="page-heading">
-      <h1>项目</h1>
-      <button className="primary-button" disabled={!online || busy} onClick={() => setEditor("new")}>新建项目</button>
+  return <section className={selected ? "projects-view project-detail" : "projects-view"}>
+    {!selected && <div className="goal-heading">
+      <h1>我的项目</h1>
+      <button className="primary-button" disabled={!online || busy} onClick={() => setEditor("new")}>
+        <Plus size={17} aria-hidden="true"/>新建项目
+      </button>
     </div>}
-    {!online && <p>任务列表尚未同步。</p>}
     {error && <p className="project-error" role="alert">{error}</p>}
     {selected ? <>
       <div className="project-toolbar">
@@ -305,11 +321,14 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         </details>}
       </>}
     </> : <>
-      <label>项目列表 <select aria-label="项目列表" value={view} onChange={event => {
-        setProjects([]); setView(event.target.value as View); setError("");
+      {!(view === "active" && intro) && <label>项目列表 <select aria-label="项目列表" value={view} onChange={event => {
+        setProjects([]); setLoaded(false); setView(event.target.value as View); setError("");
       }}>
         <option value="active">当前项目</option><option value="archived">已归档</option><option value="deleted">已删除</option>
-      </select></label>
+      </select></label>}
+      {view === "active" && loaded && intro}
+      {loaded && !projects.length && !error && !(view === "active" && intro) &&
+        <p className="muted">{view === "active" ? "暂无当前项目。" : view === "archived" ? "暂无已归档的项目。" : "暂无已删除的项目。"}</p>}
       <div className="project-grid">{projects.map(item => {
         const next = projectJourney(item.journeyTasks ?? [], today).next;
         return <article className="project-card" key={item.id}>
@@ -378,8 +397,7 @@ export function ProjectsView({ createRequest = 0, onCreateRequestHandled, api, o
         }
         setEditor(null);
       }}/>}
-  </section>
-  {!selected && children}</>;
+  </section>;
 }
 
 function nextMessage(total: number, completed: number) {

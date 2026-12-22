@@ -187,6 +187,78 @@ test('M05 · capacity rejection, today progress and actual list follow completio
   await visible(button(plan, '完成：' + title));
 });
 
+const goalTab = (page, name) => page.getByRole('tab', { name, exact: true });
+const selectedTab = (page, name) => page.getByRole('tab', { name, exact: true, selected: true });
+
+test('04-16 · first use, flexible-only default, device choice, and history without repeating onboarding', async t => {
+  const phone = await login(t, 'goals');
+  await visible(selectedTab(phone, '项目'));
+  const intro = phone.locator('.goals-intro:visible');
+  await visible(intro.getByText(/装修新房/));
+  await visible(intro.getByText(/每周运动 3 次/));
+  await visible(button(phone, '新建项目'));
+  await hidden(button(phone, '新建灵活目标'));
+  await goalTab(phone, '灵活目标').tap();
+  await hidden(button(phone, '新建项目'));
+  await button(phone, '新建灵活目标').tap();
+  const title = '每周三次散步';
+  await phone.getByLabel('目标名称').fill(title);
+  await button(phone, '创建目标').tap();
+  const card = phone.locator('.flexible-card:visible').filter({ hasText: title });
+  await visible(card);
+  await hidden(intro);
+
+  const pc = await login(t, 'goals', false);
+  await visible(selectedTab(pc, '灵活目标'));
+  await visible(pc.getByRole('tabpanel').getByText(title));
+  await goalTab(pc, '灵活目标').press('ArrowLeft');
+  await visible(selectedTab(pc, '项目'));
+  assert.ok(await goalTab(pc, '项目').evaluate(el => el === document.activeElement));
+  await visible(pc.getByText('暂无当前项目。'));
+  await hidden(pc.locator('.goals-intro:visible'));
+  await selectPage(pc, '今日');
+  await selectPage(pc, '目标');
+  await visible(selectedTab(pc, '项目'));
+  await pc.reload();
+  await visible(selectedTab(pc, '项目'));
+  await phone.reload();
+  await visible(selectedTab(phone, '灵活目标'));
+  await visible(card);
+  await button(card, '完成一次').tap();
+  await visible(card.getByText(/1\/4 次/));
+  await summary(card, '目标设置');
+  phone.once('dialog', dialog => dialog.accept());
+  await button(card, '删除目标').tap();
+  await visible(phone.getByText('暂无当期灵活目标。'));
+  await phone.reload();
+  await visible(phone.getByText('暂无当期灵活目标。'));
+  await hidden(intro);
+  await button(phone, '已结束和已删除的目标').tap();
+  await visible(button(phone.getByRole('tabpanel'), title));
+});
+
+test('04-16 · late goal data and failed reads cannot override an explicit selection or show onboarding', async t => {
+  const page = await login(t, 'today');
+  const pending = Promise.withResolvers();
+  const path = '**/api/flexible-goals?*checkHistory=true';
+  const started = page.waitForRequest(path);
+  await page.route(path, async route => {
+    await pending.promise;
+    await route.fulfill({ status: 503, json: { error: '读取失败' } });
+  }, { times: 1 });
+  await selectPage(page, '目标');
+  try {
+    await started;
+    await goalTab(page, '灵活目标').tap();
+    await visible(selectedTab(page, '灵活目标'));
+  } finally { pending.resolve(); }
+  await visible(page.getByRole('tabpanel').getByRole('alert'));
+  await hidden(page.locator('.goals-intro:visible'));
+  await refresh(page);
+  await hidden(page.getByRole('tabpanel').getByRole('alert'));
+  await visible(selectedTab(page, '灵活目标'));
+});
+
 test('M06 · next step stays in project, progress, lifecycle and single celebration', async t => {
   const page = await login(t, 'goals');
   const project = page.locator('.projects-view');
@@ -248,6 +320,7 @@ test('M06 · the add form and the actual next checkbox stay in the first viewpor
   await visible(project.getByText('子任务已完成 0/0'));
   await visible(project.getByText('目标日期 2031年2月3日'));
   await hidden(button(page, '新建灵活目标'));
+  await hidden(page.getByRole('tablist', { name: '目标类型' }));
   await hidden(button(project, '生成日期建议（无需 AI）'));
   const titles = ['确认主题', '拟定大纲', '整理资料', '制作幻灯片', '安排试讲', '补充案例'.repeat(45)];
   for (const [i, title] of titles.entries()) {
@@ -257,7 +330,9 @@ test('M06 · the add form and the actual next checkbox stay in the first viewpor
     await visible(project.getByText('子任务已完成 0/' + (i + 1)));
   }
   await button(project, '返回项目列表').tap();
-  await visible(button(page, '新建灵活目标'));
+  await visible(selectedTab(page, '项目'));
+  await visible(goalTab(page, '灵活目标'));
+  await hidden(button(page, '新建灵活目标'));
   await button(project, name).tap();
   const next = project.locator('.project-next');
   const first = project.getByRole('checkbox', { name: titles[0] });
@@ -351,6 +426,7 @@ test('M07 · overachievement, undo, history, retained goal draft and shared prog
   const page = await login(t, 'goals');
   const title = '联合验收目标';
   const goal = page.locator('.flexible-card:visible').filter({ hasText: title });
+  await goalTab(page, '灵活目标').tap();
   await button(page, '新建灵活目标').click();
   await page.getByLabel('目标名称').fill(title);
   await page.getByLabel('目标次数').fill('1');
@@ -362,6 +438,10 @@ test('M07 · overachievement, undo, history, retained goal draft and shared prog
   await button(goal, '历史记录').click();
   await visible(goal.locator('.goal-history').getByText(/2\/1 次/));
   await button(goal, '撤销一次').click();
+  await visible(goal.locator('.goal-history').getByText(/1\/1 次/));
+  await goalTab(page, '项目').tap();
+  await hidden(goal);
+  await goalTab(page, '灵活目标').tap();
   await visible(goal.locator('.goal-history').getByText(/1\/1 次/));
   await summary(goal, '目标设置');
   await button(goal, '编辑目标').click();
@@ -384,6 +464,33 @@ test('M07 · overachievement, undo, history, retained goal draft and shared prog
   await visible(goal.getByText(/1\/1 次/));
   await selectPage(page, '目标');
   await visible(goal.getByText(/1\/1 次/));
+});
+
+test('04-16 · desktop shortcuts show the saved item and project details keep the M06 layout', async t => {
+  const page = await login(t, 'goals', false);
+  await goalTab(page, '灵活目标').click();
+  const create = async name => {
+    await button(page, '快捷创建').click();
+    await button(page.getByRole('dialog', { name: '新建', exact: true }), name).click();
+  };
+  await create('项目');
+  await page.getByLabel('项目名称').fill('双标签项目');
+  await button(page, '保存项目').click();
+  await visible(page.getByLabel('子任务名称'));
+  await hidden(page.getByRole('tablist', { name: '目标类型' }));
+  await button(page, '返回项目列表').click();
+  await visible(selectedTab(page, '项目'));
+  await button(page, '双标签项目').click();
+  await visible(page.getByLabel('子任务名称'));
+  await create('灵活目标');
+  await page.getByLabel('目标名称').fill('晚间拉伸');
+  await button(page, '创建目标').click();
+  await visible(selectedTab(page, '灵活目标'));
+  await visible(page.getByRole('tabpanel').getByText('晚间拉伸'));
+  await goalTab(page, '灵活目标').press('Home');
+  await visible(button(page, '双标签项目'));
+  await goalTab(page, '项目').press('End');
+  await visible(page.getByRole('tabpanel').getByText('晚间拉伸'));
 });
 
 test('M08 · account settings refresh without replacing drafts or local appearance', async t => {
@@ -518,6 +625,7 @@ test('M07 · task and goal creation keep separate drafts', async t => {
   await button(page, '快捷创建').tap();
   await page.getByLabel('任务名称').fill('任务草稿');
   await page.keyboard.press('Escape');
+  await goalTab(page, '灵活目标').tap();
   await button(page, '新建灵活目标').click();
   assert.equal(await page.getByLabel('目标名称').inputValue(), '');
   await page.getByLabel('目标名称').fill('目标草稿');
@@ -525,6 +633,7 @@ test('M07 · task and goal creation keep separate drafts', async t => {
   await button(page, '快捷创建').tap();
   assert.equal(await page.getByLabel('任务名称').inputValue(), '任务草稿');
   await page.keyboard.press('Escape');
+  await goalTab(page, '灵活目标').tap();
   await button(page, '新建灵活目标').click();
   assert.equal(await page.getByLabel('目标名称').inputValue(), '目标草稿');
 });
@@ -542,4 +651,42 @@ test('M09 · visible desktop retrieves the phone change on its next timer tick',
   await pc.clock.fastForward(31000);
   await updated;
   await visible(card(pc, title));
+});
+
+test('04-16 · both goal tabs and the matching creation action stay above a long project list', async t => {
+  const page = await login(t, 'today');
+  for (let i = 0; i < 10; i++) {
+    const response = await page.request.post(origin + '/api/projects', {
+      headers: { Origin: origin }, data: { id: randomUUID(), title: '项目列表布局样例 ' + i },
+    });
+    assert.equal(response.status(), 201);
+  }
+  await selectPage(page, '目标');
+  await visible(selectedTab(page, '项目'));
+  await visible(button(page, '项目列表布局样例 9'));
+  for (const width of [320, 390, 768, 1440]) {
+    const height = width === 320 ? 568 : 844;
+    await page.setViewportSize({ width, height });
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme, reducedMotion: colorScheme === 'dark' ? 'reduce' : 'no-preference' });
+      for (const name of ['项目', '灵活目标']) {
+        await goalTab(page, name).tap();
+        await visible(selectedTab(page, name));
+        const active = page.getByRole('tabpanel', { name, exact: true });
+        await visible(active);
+        const create = button(active, '新建' + name);
+        await visible(create);
+        assert.equal(await page.getByRole('tabpanel').count(), 1);
+        assert.equal(await page.getByRole('button', { name: /^新建(项目|灵活目标)$/ }).count(), 1);
+        assert.equal(await page.locator('.workspace-links a:visible').count(), 5);
+        assert.ok(await page.evaluate(() => scrollY === 0 && document.documentElement.scrollWidth <= innerWidth));
+        const bottom = width < 768 ? (await page.locator('.workspace-links').boundingBox()).y : height;
+        for (const control of [goalTab(page, '项目'), goalTab(page, '灵活目标'), create]) {
+          const box = await control.boundingBox();
+          assert.ok(box.width >= 44 && box.height >= 44 && box.y >= 0 && box.y + box.height <= bottom,
+            name + ' at ' + width + ' ' + colorScheme + ' ' + JSON.stringify(box));
+        }
+      }
+    }
+  }
 });

@@ -457,6 +457,22 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(tasks[0]).toMatchObject({ id: original.id, title: original.title, completed: false, tagIds: [] });
     });
 
+    it("distinguishes first use from archived projects and previously created goals", async () => {
+      await runMigrations(pool, migrations);
+      const projectId = randomUUID(), goalId = randomUUID();
+      const projects = () => request("/projects?view=active");
+      const goals = () => request("/flexible-goals?checkHistory=true");
+      expect((await projects()).data).toMatchObject({ projects: [], hasPastProjects: false });
+      expect((await goals()).data).toMatchObject({ goals: [], hasPastGoals: false });
+      expect((await request("/projects", "POST", { id: projectId, title: "归档测试" })).status).toBe(201);
+      expect((await request("/projects/" + projectId, "PATCH", { archived: true })).status).toBe(200);
+      expect((await projects()).data).toMatchObject({ projects: [], hasPastProjects: true });
+      expect((await request("/flexible-goals", "POST", { id: goalId, title: "曾创建", cycle: "day", targetCount: 1 })).status).toBe(201);
+      expect((await request("/flexible-goals/" + goalId, "DELETE")).status).toBe(200);
+      expect((await goals()).data).toMatchObject({ goals: [], hasPastGoals: true });
+      expect((await request("/flexible-goals")).data).toEqual({ goals: [] });
+    });
+
     it("preserves child history and inheritance through the complete project lifecycle", async () => {
       await runMigrations(pool,migrations);
       const taxonomy=(await request("/taxonomy")).data;

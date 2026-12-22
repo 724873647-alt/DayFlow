@@ -594,7 +594,11 @@ router.get("/projects",async(req,res,next)=>{
    WHERE CASE WHEN $1='deleted' THEN p.deleted_at IS NOT NULL
     ELSE p.deleted_at IS NULL AND (p.archived_at IS NOT NULL)=($1='archived') END
    GROUP BY p.id ORDER BY p.created_at DESC,p.id`,[view]);
-  res.json({projects:q.rows});
+  // An empty current list can still belong to a returning user with archived or deleted projects.
+  const hasPastProjects = view === "active" && !q.rowCount
+    ? (await pool.query("SELECT EXISTS (SELECT 1 FROM personal_projects) AS found")).rows[0].found
+    : undefined;
+  res.json({ projects: q.rows, hasPastProjects });
  }catch(e){next(e);}
 });
 

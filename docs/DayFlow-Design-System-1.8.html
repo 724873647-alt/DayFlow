@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.8 · 04-16 目标页双标签</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>DayFlow 设计规范 1.8 · 04-16 目标页双标签</h1><p>基线 c587ad1。用户已确认 04-15 的 M06 专项复验 7/7 通过，视觉和操作体验各 4/5。04-14 的 M04 至 M09 联合验收至此 6/6 通过。04-16 为后续改进，单独记录验收结果。</p></header>
+<section><h2>DF-UI-007 让灵活目标在首屏可见</h2>
+<p>用户反馈项目列表越长，灵活目标的位置越靠下，新用户容易错过入口。采用已确认的方案 A。在手机和电脑的目标列表顶部并排显示「项目」和「灵活目标」，同一时间只展示所选列表。保留今日、日历、任务、目标、更多五项主导航。</p>
+<p>两个标签等宽，图标搭配文字，选中项沿用日历的强调色。标签和新建按钮触控区域至少 44 × 44 CSS px。键盘可用左右方向键切换，Home 和 End 分别定位到首、末标签。切换时不改变主导航地址。</p>
+</section>
+<section><h2>首次访问与设备记忆</h2>
+<p>本浏览器尚无选择时默认展示项目。没有当前项目且有当期灵活目标时直接展示灵活目标。已有选择时，切换主页面或刷新后优先恢复本浏览器上次的标签。记忆独立于账户同步，在另一浏览器或设备上可选择不同标签。清除站点数据后会重新判断。</p>
+<p>读取失败时不把未知数据当成空列表。若用户在数据加载期间选了标签，以用户选择为准。后台同步保留当前标签。切换标签时保留项目筛选和展开的灵活目标历史。</p>
+</section>
+<section><h2>新用户引导与创建</h2>
+<p>首次使用且从未创建项目或灵活目标时，在创建按钮下方显示两个例子。「项目」可以把装修新房拆成几个小任务。「灵活目标」按周期计次，例如每周运动 3 次。此时收起没有记录的历史入口和项目筛选。创建内容后隐藏引导。若仅剩归档、已结束或删除记录，仍保留原有历史入口。</p>
+<p>「我的项目」提供「新建项目」，「我的灵活目标」提供「新建灵活目标」。沿用已有的表单和保存流程。从全局创建菜单新建项目后进入详情，新建灵活目标后进入灵活目标列表。手机轻触加号和长按加号的操作不变。</p>
+</section>
+<section><h2>详情与返回</h2>
+<p>项目详情沿用已验收的 M06 布局，隐藏双标签。返回项目列表后恢复双标签和项目选中态。保留首屏添加、圆框勾选、撤销、历史记录和原有管理操作。今日和日历内的灵活目标继续沿用原有布局。</p>
+</section>
+<section><h2>工程验证</h2>
+<p>本地独立 PostgreSQL 19、Node 24 和 Chromium 158 通过 145/145 项测试，含 124 项 Vitest、5 项验收连接测试和 16 项浏览器测试。生产构建通过。</p>
+<p>在测试库额外创建 10 个项目，覆盖 320、390、768、1440 CSS px，浅色常规动效、深色减少动效及两个标签，共 16 组。核对两项入口和对应新建按钮的首屏位置及操作尺寸、五项主导航和页面横向溢出。另覆盖全新账户、仅有灵活目标、历史记录、双浏览器独立选择、键盘切换、延迟和失败恢复、创建与详情返回。</p>
+</section>
+<section><h2>OPPO 体验复验</h2>
+<p>04-16 待真机确认。进入「目标」，确认两个标签都在首屏。切到「灵活目标」，核对新建按钮，刷新后仍应停留在该标签。切回「项目」，打开已有项目后标签应隐藏，返回列表后应恢复。无需清空历史数据或重测 M04 至 M09。</p>
+</section>
+</main>
+</body>
+</html>

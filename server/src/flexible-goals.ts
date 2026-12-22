@@ -44,7 +44,11 @@ goalRouter.get("/flexible-goals", async (req, res, next) => {
       FROM flexible_goals g ${activeVersion(day)}
       LEFT JOIN flexible_goal_progress p ON p.goal_id=g.id AND p.period_start=${period(day)}
       WHERE NOT g.archived AND ${activePeriod(day)} ORDER BY g.created_at DESC,g.id`, [selected ?? null]);
-    res.json({ goals: rows.map(row => ({ ...row, completedCount: Number(row.completedCount) })) });
+    // Only the goals workspace needs this distinction. Today and calendar keep their usual query.
+    const hasPastGoals = req.query.checkHistory === "true" && !rows.length
+      ? (await pool.query("SELECT EXISTS (SELECT 1 FROM flexible_goals) AS found")).rows[0].found
+      : undefined;
+    res.json({ goals: rows.map(row => ({ ...row, completedCount: Number(row.completedCount) })), hasPastGoals });
   } catch (error) { next(error); }
 });
 

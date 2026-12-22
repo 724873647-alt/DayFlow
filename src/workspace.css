@@ -256,6 +256,52 @@ body:has(.app-shell) { min-width: 0; }
     animation-duration: 1500ms;
   }
 }
+.goals-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--df-space-1);
+  max-width: 400px;
+  margin-bottom: var(--df-space-4);
+  padding: 4px;
+  background: var(--df-surface);
+  border: 1px solid var(--df-divider);
+  border-radius: var(--df-radius-card);
+}
+.goals-tabs [role=tab], .goals-panel .goal-heading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--df-touch-target);
+  font-size: .875rem;
+  padding: 8px 12px;
+  border-radius: var(--df-radius-control);
+}
+.goals-tabs [role=tab] { font-weight: 600; -webkit-tap-highlight-color: transparent; }
+.goals-tabs .text-button { color: var(--df-muted); }
+.goals-panel .goal-heading { margin: 0 0 12px; }
+.goals-panel .goal-heading h1 { margin: 0; font-size: 1.375rem; line-height: 1.35; }
+.projects-view > label { display: flex; align-items: center; gap: 10px; font-size: .875rem; }
+.projects-view > label > select { min-height: var(--df-touch-target); }
+.goals-intro {
+  display: grid;
+  gap: var(--df-space-3);
+  padding: var(--df-space-4);
+  margin: 16px 0 8px;
+  border: 1px solid var(--df-divider);
+  border-radius: var(--df-radius-card);
+  background: var(--df-surface);
+}
+.goals-intro p { display: flex; gap: 10px; margin: 0; color: var(--df-muted); font-size: .875rem; line-height: 1.55; }
+.goals-intro svg { flex: none; margin-block-start: 2px; color: var(--df-accent); }
+.goals-intro strong { display: block; color: var(--df-text); margin-bottom: 2px; font-weight: 600; }
+@media (min-width: 768px) {
+  .goals-intro { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+}
+@media (max-width: 374px) {
+  .goals-panel .goal-heading h1 { font-size: 1.17rem; }
+  .goals-panel .goal-heading button { padding-inline: 9px; gap: 3px; }
+}
 .project-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
@@ -263,7 +309,7 @@ body:has(.app-shell) { min-width: 0; }
 }
 .project-grid .project-card { min-width: 0; overflow-wrap: anywhere; }
 .project-card > button { font-weight: 650; text-align: start; }
-.workspace-main .content:has(> .project-detail) { padding-top: 8px; }
+.workspace-main .content:has(.project-detail) { padding-top: 8px; }
 .project-detail { max-width: 760px; margin-inline: auto; overflow-wrap: anywhere; }
 .project-toolbar { position: relative; min-height: 44px; text-align: end; }
 .project-toolbar .project-back { position: absolute; inset: 0 auto auto 0; padding-inline-start: 0; }
