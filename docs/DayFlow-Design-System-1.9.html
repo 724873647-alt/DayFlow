@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>DayFlow 06 · 个人秘书交互草案</title>
+<style>
+:root{color-scheme:light dark;--paper:#f6f6f9;--panel:white;--ink:#191922;--dim:#626271;--violet:#5546e8;--accent:#5546e8;--tint:#efedff;--line:#e4e3ec;--edge:#817c92;--warn:#994613;--warm:#fff0dd}
+@media(prefers-color-scheme:dark){:root{--paper:#14141c;--panel:#22222f;--ink:#edeaf5;--dim:#b9b3c8;--violet:#6654d6;--accent:#b4a6ff;--tint:#302947;--line:#3e3a50;--edge:#9c94b0;--warn:#ffce90;--warm:#422e21}}
+*{box-sizing:border-box}
+body{margin:0;font:1rem/1.6 system-ui,"Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink)}
+main{max-width:980px;padding:0 24px;margin:auto;overflow-wrap:anywhere}
+header,.row,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:74px;border-bottom:1px solid var(--line);font-size:.875rem}
+.brand{font-size:1.15rem;display:flex;align-items:center;gap:9px}
+.mark{display:grid;place-items:center;width:30px;height:30px;color:white;background:var(--violet);border-radius:9px;font-size:1.3rem}
+header span,small,.muted,.meta{color:var(--dim)}
+h1,h2,h3,p{margin:0}
+.showcase{display:grid;grid-template-columns: minmax(0, .9fr) minmax(0,1.1fr);align-items:start;gap:44px;margin:40px 0}
+.intro{padding-top:16px}
+h1{font-size:clamp(1.7rem,3.8vw,2.4rem);line-height:1.25;letter-spacing:-.03em;margin:12px 0}
+.eyebrow{font-weight:650;font-size:.81rem;color:var(--accent);letter-spacing:.07em}
+.intro p{color:var(--dim);line-height:1.85}
+.examples{margin:24px 0 0;padding:16px 0 0;border-top:1px solid var(--line)}
+.examples p{font-size:.9rem}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border:0;border-radius:12px;background:none;color:var(--accent);font-weight:600;padding:7px 10px;font-size:.9rem}
+button:hover{background:var(--tint)}
+button:disabled{opacity:.52;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:20px;box-shadow:0 10px 28px #24224c08;padding:18px 22px}
+.card h2{font-size:1.1rem}
+.user{border-radius:14px 14px 3px 14px;background:var(--tint);padding:12px 14px;margin:10px 0 10px auto;width:fit-content;font-size:.94rem}
+.meta{font-size:.8125rem}
+.card h3{font-size:.96rem;margin:18px 0 7px}
+.line{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:start;border-top:1px solid var(--line);padding:8px 0}
+.pick{display:grid;place-items:center;min-height:54px;cursor:pointer;margin-left:-6px}
+.pick input{width:20px;height:20px;accent-color:var(--violet);margin:0}
+.edit{width:100%;text-align:left;padding:4px 5px;color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.edit small{display:block;font-weight:400;font-size:.81rem}
+.edit>span:last-child{font-size:.8rem;color:var(--accent);white-space:nowrap;flex-shrink:0}
+.fields{padding:0 6px 6px}
+.fields label{display:block;font-size:.8rem;color:var(--dim);margin-top:7px}
+.fields input{display:block;min-width:0;width:100%;padding:8px;border:1px solid var(--edge);background:var(--panel);color:var(--ink);border-radius:8px;min-height:44px;font-size:1rem}
+.actions{border-top:1px solid var(--line);padding-top:13px;margin-top:3px;flex-wrap:wrap}
+.primary{color:white;background:var(--violet);flex:auto}
+.primary:hover{background:#4738cf}
+.sim{margin-top:10px;display:flex;gap:4px;justify-content:center;flex-wrap:wrap}
+.sim button{color:var(--dim);font-size:.8125rem;padding:4px 7px;text-decoration:underline;text-underline-offset:4px}
+#status{background:var(--tint);padding:10px 12px;border-radius:10px;font-size:.9rem;margin:10px 0}
+#status:empty{display:none}
+#status.warn{background:var(--warm);color:var(--warn)}
+#review[hidden],.actions[hidden],.sim[hidden],button[hidden]{display:none}
+#outcome{padding-left:22px}
+article{margin:0 0 52px}
+article h2{text-wrap:balance;font-size:1.22rem;margin-bottom:8px}
+article p{margin:8px 0 16px;font-size:.94rem}
+article>p{color:var(--dim)}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{font-size:1rem;font-weight:600;cursor:pointer;padding:12px 0;min-height:44px}
+@media(max-width:780px){
+ main{padding:0 15px;max-width:560px}header{height:54px}.showcase{display:block;margin:14px 0 22px}.intro{padding:0 0 14px}
+ .intro h1{font-size:1.39rem;margin:2px 0}.intro p{font-size:.86rem;line-height:1.6}.examples,.eyebrow{display:none}
+ .card{padding:10px 13px;border-radius:15px}.card h3{margin:13px 0 4px}.card h2{font-size:1rem}.user{margin-top:5px}
+ .sim{gap:0;justify-content:space-evenly}.sim button{padding-inline:3px}.line{padding:5px 0}.actions{gap:6px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><b class="brand"><span class="mark" aria-hidden="true">⌘</span>DayFlow</b><span>06 · 交互草案</span></header>
+<div class="showcase">
+<div class="intro">
+<div class="eyebrow">智能录入与个人秘书</div>
+<h1>说出计划，先看草稿</h1>
+<p>试着改个任务名，取消勾选一项，再模拟超时。你的修改会留在原处。</p>
+<div class="examples"><p>示例中的今天是 6 月 10 日，周三。为演示日期差异，假设你已确认活动方案可在周五当天交付。</p></div>
+</div>
+<section class="card" aria-label="任务草稿演示">
+<div class="row"><h2>个人秘书</h2><button id="restart">重置示例</button></div>
+<p class="meta">固定示例 · 不联网 · 不写入 DayFlow</p>
+<p class="user">明天联系场地，周五前交活动方案。</p>
+<p class="meta">示例以 6 月 10 日为今天，已确认周五可交付。</p>
+<form id="review">
+<div class="row"><h3>待确认任务</h3><span class="meta" id="count"></span></div>
+<div id="items"></div>
+</form>
+<p id="status" role="status"></p>
+<ul id="outcome" hidden></ul>
+<div class="actions" id="actions"><button id="cancel">取消</button><button class="primary" id="confirm"></button></div>
+<div class="sim" id="simulation"><button id="timeout">模拟重新生成超时</button><button id="offline">模拟确认后断网</button></div>
+<button id="verify" class="primary" hidden>核对模拟保存结果</button>
+<button id="resume" class="primary" hidden>继续编辑</button>
+</section>
+</div>
+<article>
+<h2>DayFlow 设计规范 1.9 草案 · 06 个人秘书</h2>
+<p>基线 dfd09e2。阶段 05 整体暂缓，已有通知设置保留。待 Android 客户端能在 OPPO 上安装并实测锁屏、后台、权限与网络恢复后，再安排提醒开发与验收。阶段 06 先完成产品设计，以下是待确认的方案。示例使用固定内容，不调用 AI，不保存真实任务。</p>
+<details><summary>06-01 · 让用户先看清将要保存的内容</summary>
+<p>保留手机长按加号、电脑创建菜单里的「智能录入」和「更多」里的「个人秘书」。智能录入适合一句话记任务。个人秘书适合多轮沟通、拆解项目。沿用五项主导航。</p>
+<p>示例输入为「明天联系场地，周五前交活动方案」。草稿先显示两行任务，第一行标明计划在明天执行，第二行标明截止时间。若「周五前」有歧义，先询问具体截止日。点任务名展开编辑，勾选框只决定是否采纳。底部显示选中数量和确认按钮。没有选中任务或信息无效时，明确提示原因。</p>
+</details>
+<details><summary>06-02 · 保护已编辑的草稿</summary>
+<p>现在重新解析或拆解时会先清空草稿。建议提交新请求时保留旧稿，提供停止生成。请求失败、超时或被取消时保留原输入、已修改内容和勾选状态。忽略已取消请求的迟到结果。新结果成功后，若旧稿已编辑，先让用户选择是否替换。</p>
+<p>关闭面板保留本次页面内的草稿，明确丢弃才清空。首版不在浏览器持久化对话，刷新或关闭网页后不承诺恢复。用户明确确认前不写入任务、项目和日程。</p>
+</details>
+<details><summary>06-03 · 确认与重试</summary>
+<p>当前单条或批量保存遇到部分异常会清空草稿。建议在提交期间锁定确认按钮，区分「未保存」与「保存结果待核对」。前者允许改正后重试，后者先用同一次提交的标识与服务端核对。若已写入，直接显示结果。结果不明时保留草稿，避免重复创建。项目创建也遵循相同规则。</p>
+</details>
+<details><summary>06-04 · 任务拆解与项目保存</summary>
+<p>默认收起估时、分类和优先级等次要字段。区分计划日期和截止日期，不把未指定的日期自动填成今天。沿用现有日期冲突、容量、依赖和等待期校验。保存为项目时，如漏选前置任务，在对应行解释并提供补选操作。保存前列明将保留的对话与来源。普通任务和项目分别确认，不能一次操作重复写入两份。</p>
+</details>
+<details><summary>06-05 · 衔接今日与日历</summary>
+<p>确认创建后，提供「查看任务」或「查看项目」。只有明确指定计划日期并通过校验的任务进入对应日期的计划。未安排的任务可另行生成安排建议，再由用户确认。继续区分计划日期和实际完成日期。外部搜索保留现有授权入口，未取得资料时说明限制。</p>
+</details>
+<details><summary>06-06 · 一次联合验收</summary>
+<p>自动测试覆盖确认前零业务写入、单条与多条选择、取消、超时、迟到响应、重复点击、保存后断网、缺少前置任务、日期冲突及跨端刷新。测试使用模拟模型响应与隔离数据库。真实 AI 单独核对理解准确性，使用不含个人资料的样例，保留现有 USB 验收服务禁用 AI 的限制。</p>
+<p>Windows 与 OPPO 在同一轮检查输入、编辑、取消、确认和两端数据一致性，顺带复验 04-16 双标签、设备记忆及项目详情返回。现有 M04 至 M09 的通过记录保留。原型演示、自动测试和真实服务验收分别记录。</p>
+</details>
+<details><summary>待确认的操作方式</summary>
+<p>建议沿用两个入口。长按加号快速整理任务，在「更多」中与个人秘书讨论复杂项目。也可改为统一对话入口，由助手判断是否需要追问。建议先保留用户已经熟悉的快捷路径。</p>
+</details>
+</article>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const examples = [
+  { title: "联系场地", label: "计划执行", day: "2026-06-11" },
+  { title: "交活动方案", label: "截止日期", day: "2026-06-12" }
+];
+let rows, pending;
+function message(text,warning=false){
+  el("status").classList.toggle("warn",warning);
+  el("status").textContent=text;
+}
+function build(){
+  rows=examples.map((item,i)=>{
+    const row=document.createElement("div");
+    row.className="line";
+    row.innerHTML='<label class="pick"><input type="checkbox" checked></label><div><button type="button" class="edit" aria-expanded="false"><span><span class="title"></span><small></small></span><span>编辑</span></button><div class="fields" hidden><label>任务名<input maxlength="240" required></label><label class="day"></label></div></div>';
+    const edit=row.querySelector(".edit"),fields=row.querySelector(".fields"),check=row.querySelector(".pick input");
+    const title=fields.querySelector("input"),day=document.createElement("input");
+    day.type="date";day.required=true;
+    fields.id="fields-"+i;
+    edit.setAttribute("aria-controls",fields.id);
+    row.querySelector(".day").append(item.label,day);
+    title.value=item.title;day.value=item.day;
+    edit.onclick=()=>{
+      fields.hidden=!fields.hidden;
+      edit.setAttribute("aria-expanded",String(!fields.hidden));
+      edit.lastElementChild.textContent=fields.hidden?"编辑":"收起";
+      if(!fields.hidden) title.focus();
+    };
+    el("items").append(row);
+    return {row,check,title,day,label:item.label};
+  });
+}
+function formatDay(value){
+  if(!value)return "请选择日期";
+  const [year,month,day]=value.split("-").map(Number);
+  return year+"年"+month+"月"+day+"日";
+}
+function selected(){return rows.filter(r=>r.check.checked);}
+function update(){
+  for(const r of rows){
+    const name=r.title.value.trim()||"未填写任务名";
+    r.row.querySelector(".title").textContent=name;
+    r.check.setAttribute("aria-label","采纳"+name);
+    r.row.querySelector("small").textContent=r.label+" · "+formatDay(r.day.value);
+    r.row.querySelector(".edit").disabled=!r.check.checked;
+    r.title.disabled=r.day.disabled=!r.check.checked;
+  }
+  const picked=selected();
+  const valid=picked.length>0&&picked.every(r=>r.title.value.trim()&&r.day.validity.valid);
+  el("count").textContent="已选 "+picked.length+" / "+rows.length;
+  el("confirm").textContent="演示确认 "+picked.length+" 项";
+  el("offline").disabled=el("confirm").disabled=!valid;
+  message(valid?"":picked.length?"请补全已选任务的名称和日期。":"请至少选择一项任务。",true);
+}
+function mode(state){
+  el("review").hidden=el("actions").hidden=el("simulation").hidden=state!=="edit";
+  el("verify").hidden=state!=="unknown";
+  el("resume").hidden=state!=="cancelled";
+  el("outcome").hidden=state!=="done"&&state!=="unknown";
+}
+function reset(){
+  el("items").replaceChildren();el("outcome").replaceChildren();pending=null;
+  build();mode("edit");update();
+}
+function confirmDraft(lost){
+  if(el("confirm").disabled||pending)return;
+  pending=selected().map(r=>r.title.value.trim()+" · "+r.label+" "+formatDay(r.day.value));
+  for(const text of pending){const li=document.createElement("li");li.textContent=text;el("outcome").append(li);}
+  if(lost){mode("unknown");message("演示中连接中断，保存结果待核对。草稿已保留，请先核对。",true);}
+  else finish();
+}
+function finish(){
+  mode("done");
+  message("已模拟确认 "+pending.length+" 项。DayFlow 数据没有变化。");
+}
+el("review").oninput=update;
+el("review").onsubmit=e=>e.preventDefault();
+el("restart").onclick=reset;
+el("cancel").onclick=()=>{mode("cancelled");message("已取消，未创建任务。你可以继续编辑本页草稿。");};
+el("resume").onclick=()=>{mode("edit");update();};
+el("timeout").onclick=()=>message("重新生成超时。已有的草稿和勾选已保留。",true);
+el("offline").onclick=()=>confirmDraft(true);
+el("confirm").onclick=()=>confirmDraft(false);
+el("verify").onclick=finish;
+reset();
+</script>
+</body>
+</html>
