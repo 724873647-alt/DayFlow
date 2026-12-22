@@ -88,8 +88,8 @@ progress{accent-color:var(--accent);height:9px}
 .task-filter-panel,.settings-taxonomy,.project-lifecycle { margin:14px 0 }
 .task-filter-panel>summary,.settings-taxonomy>summary,.project-lifecycle>summary,.project-editor summary { cursor:pointer }
 .task-filter-panel .taxonomy-filters,.settings-taxonomy .taxonomy-manager { margin-top:10px }
-.project-actions,.project-task { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 }
-.project-card,.project-task { border:1px solid #e4ebe6; border-radius:10px; background:#fff; padding:12px }
+.project-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 }
+.project-card { border:1px solid #e4ebe6; border-radius:10px; background:#fff; padding:12px }
 .project-card { margin-top:10px }
 .project-card progress { width:min(100%,220px) }
 .project-card .text-button { font-size:15px }
@@ -99,11 +99,6 @@ progress{accent-color:var(--accent);height:9px}
 }
 .project-editor label>input:not([type=checkbox]),.project-editor textarea { display:block; width:100%; margin-top:5px }
 
-.project-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
-.project-menu { position:relative }
-.project-menu summary { cursor:pointer; font-weight:600; padding:10px }
-.project-menu[open] { display:flex; flex-wrap:wrap; align-items:center; gap:5px }
-.project-menu .text-button { font-size:13px; min-height:35px }
 .goal-taxonomy { display:flex; gap:8px; flex-wrap:wrap; color:#52645b }
 .goal-taxonomy:empty { display:none }
 

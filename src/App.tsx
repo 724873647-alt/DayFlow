@@ -406,12 +406,11 @@ export default function App(){
      suggestions={<DailyPlan online={online}/>}/>
    </div>
    {tab==="calendar"&&<CalendarWorkspace api={API} today={todayForTasks} onMove={moveTask} refreshVersion={refreshVersion} onGoalsChanged={()=>setTodayGoalRevision(v=>v+1)} tasks={tasks} online={online} onChange={patchTask} onDelete={remove} onEdit={setEditing} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks}/>}
-   {tab==="goals"&&<>
-    <ProjectsView createRequest={projectCreateRequest} onCreateRequestHandled={()=>setProjectCreateRequest(0)} api={API} online={online} today={todayForTasks} tasks={tasks} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks} onEditTask={setEditing} renderPlan={(id,target)=><ProjectDatePreview key={id+":"+target} id={id} target={target} onReload={reloadTasks}/>}/>
+   {tab==="goals"&&<ProjectsView onPatch={patchTask} createRequest={projectCreateRequest} onCreateRequestHandled={()=>setProjectCreateRequest(0)} api={API} online={online} today={todayForTasks} tasks={tasks} taxonomy={taxonomy} tagPending={tagPending} onCreateTag={addTag} onReload={reloadTasks} onEditTask={setEditing} renderPlan={(id,target)=><ProjectDatePreview key={id+":"+target} id={id} target={target} onReload={reloadTasks}/>}>
     {online&&<CurrentGoals refresh={refreshVersion} {...goalsProps} date={todayForTasks}
      onCreate={openGoal}
      onChanged={()=>setTodayGoalRevision(v=>v+1)}/>}
-   </>}
+   </ProjectsView>}
    {tab==="more"&&<MoreWorkspace api={API} online={online} device={device} onSecretary={()=>openSmart()}
     onCreate={()=>setShowCreateMenu(true)} onHelp={()=>setShowHelp(true)} account={<LogoutButton/>}
     onRelated={kind=>setTab(kind==="task"?"tasks":"goals")} onSync={retrySync} syncStatus={syncStatus} syncFailed={syncFailed} refresh={refreshVersion}

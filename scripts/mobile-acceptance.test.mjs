@@ -209,6 +209,9 @@ test('M06 · next step stays in project, progress, lifecycle and single celebrat
   await button(project, '继续项目').click();
   await visible(button(project, '暂停项目'));
   await button(project, '归档项目').click();
+  await visible(button(project, '取消归档'));
+  await hidden(checkbox);
+  await hidden(page.getByLabel('子任务名称'));
   await button(project, '取消归档').click();
   await summary(project, '项目操作');
   await button(project, '继续项目').click();
@@ -225,6 +228,123 @@ test('M06 · next step stays in project, progress, lifecycle and single celebrat
   await selectPage(page, '更多');
   await summary(page, '成长足迹');
   await visible(page.locator('.growth-footprints').getByText('联合验收项目'));
+});
+
+test('M06 · the add form and the actual next checkbox stay in the first viewport of a long project', async t => {
+  const page = await login(t, 'goals');
+  const project = page.locator('.projects-view');
+  const name = '本周分享计划'.repeat(16);
+  await button(project, '新建项目').tap();
+  await page.getByLabel('项目名称').fill(name);
+  await summary(page.locator('.project-editor'), '项目详情');
+  await page.getByLabel('项目目标').fill('整理分享资料和演讲提纲。'.repeat(80));
+  await page.getByLabel('目标日期').fill('2031-02-03');
+  await button(page, '保存项目').tap();
+  const field = project.getByLabel('子任务名称');
+  const add = button(project, '添加子任务');
+  await visible(field);
+  await add.tap();
+  assert.equal(await field.evaluate(node => node === document.activeElement), true);
+  await visible(project.getByText('子任务已完成 0/0'));
+  await visible(project.getByText('目标日期 2031年2月3日'));
+  await hidden(button(page, '新建灵活目标'));
+  await hidden(button(project, '生成日期建议（无需 AI）'));
+  const titles = ['确认主题', '拟定大纲', '整理资料', '制作幻灯片', '安排试讲', '补充案例'.repeat(45)];
+  for (const [i, title] of titles.entries()) {
+    await field.fill(title);
+    if (i === 0) await field.press('Enter');
+    else await add.tap();
+    await visible(project.getByText('子任务已完成 0/' + (i + 1)));
+  }
+  await button(project, '返回项目列表').tap();
+  await visible(button(page, '新建灵活目标'));
+  await button(project, name).tap();
+  const next = project.locator('.project-next');
+  const first = project.getByRole('checkbox', { name: titles[0] });
+  await visible(first);
+  assert.equal(await project.getByRole('checkbox').count(), titles.length);
+  assert.equal((await project.innerText()).split(titles[0]).length - 1, 1);
+  assert.equal(await next.getByRole('checkbox').getAttribute('id'), await first.getAttribute('id'));
+
+  for (const [width, height] of [[390, 844], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: width === 320 ? 'dark' : 'light', reducedMotion: 'reduce' });
+    const nav = await page.locator('.workspace-links').boundingBox();
+    assert.equal(await page.evaluate(() => scrollY === 0 && document.documentElement.scrollWidth <= innerWidth), true);
+    for (const control of [field, add, first, button(next, titles[0])]) {
+      const box = await control.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44 && box.y >= 0 && box.y + box.height <= nav.y,
+        'control outside first viewport or too small at ' + width + ': ' + JSON.stringify(box));
+    }
+  }
+  // Tap the center of the drawn circle, not a Playwright click on a second checkbox below it.
+  const circle = await next.locator('.project-check svg').boundingBox();
+  await page.touchscreen.tap(circle.x + circle.width / 2, circle.y + circle.height / 2);
+  await visible(project.getByText('子任务已完成 1/6'));
+  assert.equal(await first.isChecked(), true);
+  await visible(button(next, titles[1]));
+  await button(project, '撤销').tap();
+  await visible(project.getByText('子任务已完成 0/6'));
+  await visible(button(next, titles[0]));
+  assert.equal(await first.isChecked(), false);
+  await button(next, '任务操作 ' + titles[0]).tap();
+  await visible(button(next, '编辑任务'));
+  await visible(button(next, '调整所属项目'));
+  await visible(button(next, '删除子任务'));
+  await page.keyboard.press('Escape');
+  await hidden(button(next, '编辑任务'));
+  await summary(project, '项目操作');
+  await visible(button(project, '生成日期建议（无需 AI）'));
+  await summary(project, '项目操作');
+  await button(project, '返回项目列表').tap();
+  await button(project, name).tap();
+  await visible(project.getByText('子任务已完成 0/6'));
+});
+
+test('M06 · failed creation keeps input, failed completion keeps state, keyboard retry persists', async t => {
+  const page = await login(t, 'goals');
+  const project = page.locator('.projects-view');
+  const name = '保存失败复测';
+  const title = '核对进度';
+  await button(project, '新建项目').click();
+  await page.getByLabel('项目名称').fill(name);
+  await button(page, '保存项目').click();
+  const input = project.getByLabel('子任务名称');
+  await input.fill(title);
+  await page.route('**/api/projects/*/tasks', route => route.fulfill({ status: 409, json: { error: '添加失败，请重试' } }), { times: 1 });
+  await button(project, '添加子任务').tap();
+  await visible(project.getByRole('alert').filter({ hasText: '添加失败，请重试' }));
+  assert.equal(await input.inputValue(), title);
+  await visible(project.getByText('子任务已完成 0/0'));
+  await button(project, '添加子任务').tap();
+  const check = project.getByRole('checkbox', { name: title });
+  await visible(check);
+  await page.route('**/api/lightweight-tasks/*', route => route.abort(), { times: 1 });
+  await check.tap();
+  await visible(project.getByRole('alert').filter({ hasText: '保存结果未确认' }));
+  assert.equal(await check.isChecked(), false);
+  await visible(project.getByText('子任务已完成 0/1'));
+  const pending = Promise.withResolvers();
+  await page.route('**/api/lightweight-tasks/*', async route => {
+    await pending.promise;
+    await route.continue();
+  }, { times: 1 });
+  try {
+    await check.press('Space');
+    await visible(project.getByText('正在保存…'));
+    assert.equal(await check.isDisabled(), true);
+    assert.equal(await check.isChecked(), false);
+    await visible(project.getByText('子任务已完成 0/1'));
+  } finally { pending.resolve(); }
+  await visible(project.getByText('子任务已完成 1/1'));
+  await hidden(project.getByRole('alert'));
+  await button(project, '返回项目列表').tap();
+  await button(project, name).tap();
+  await visible(project.getByText('子任务已完成 1/1'));
+  assert.equal(await check.isChecked(), true);
+  await check.tap();
+  await visible(project.getByText('子任务已完成 0/1'));
+  await visible(button(project.locator('.project-next'), title));
 });
 
 test('M07 · overachievement, undo, history, retained goal draft and shared progress', async t => {
@@ -288,8 +408,8 @@ test('M08 · account settings refresh without replacing drafts or local appearan
   await button(pc, '放弃修改并重新读取').click();
   assert.equal(await pc.getByLabel('结束时间').inputValue(), '06:30');
   await summary(phone, '外观与交互');
-  await phone.getByLabel('主题').selectOption('dark');
-  await phone.getByLabel('动效').selectOption('minimal');
+  await phone.getByRole('combobox', { name: '主题', exact: true }).selectOption('dark');
+  await phone.getByRole('combobox', { name: '动效', exact: true }).selectOption('minimal');
   await phone.reload();
   await visible(phone.locator('html[data-theme=dark][data-motion=minimal]'));
   assert.equal(await pc.locator('html').getAttribute('data-theme'), null);

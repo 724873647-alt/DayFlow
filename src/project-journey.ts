@@ -1,5 +1,5 @@
 import type { Task } from "./App";
-import { calendarDate, offsetDay } from "./calendar-data";
+import { calendarDate, displayDate, offsetDay } from "./calendar-data";
 
 type JourneyFields = Pick<Task, "id" | "title" | "completed" | "completedAt" | "plannedDate" | "inProgress">;
 export type JourneyTask = JourneyFields & { dependsOn?: string[]; waitDays?: number };
@@ -15,7 +15,7 @@ export function projectJourney<T extends JourneyTask>(tasks: T[], today: string)
     });
     const reason = dependencies.some(prior => !prior?.completed) ? "等待前置任务"
       : waiting ? "等待期未结束"
-      : task.plannedDate && task.plannedDate > today ? "计划于 " + task.plannedDate
+      : task.plannedDate && task.plannedDate > today ? "计划于 " + displayDate(task.plannedDate)
       : null;
     return { task, dependencies, reason };
   });
