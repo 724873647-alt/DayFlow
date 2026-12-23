@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.10 · 06 至 09 联合开发</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>DayFlow 设计规范 1.10 · 06 至 09 联合开发</h1><p>基线 1d256f4。用户确认保留两个入口。延续 1.9 草案，阶段 05 暂缓。</p></header>
+<section><h2>06-01 两个入口</h2>
+<p>长按加号快速录入，电脑从创建菜单进入。「更多」里的个人秘书支持多轮对话。两处分别保留本页输入和任务草稿，使用相同的审核与保存规则。保留语音输入和主动联网授权。</p>
+</section>
+<section><h2>06-02 草稿保护</h2>
+<p>重新生成前不清空旧稿。用户可停止生成或关闭面板，迟到响应不能覆盖修改。成功替换前需确认。关闭面板保留本页内容，刷新或关闭网页后不承诺恢复。</p>
+</section>
+<section><h2>06-03 保存与核对</h2>
+<p>确认前不写入任务、项目和日程。保存期间锁定按钮。明确失败保留草稿，结果不明时先按原标识核对，重试复用同一组标识。</p>
+</section>
+<section><h2>06-04 审核与项目</h2>
+<p>勾选仅表示采纳。显示所选数量，逐项编辑，日期与次要属性按需展开。保存项目时检查前置任务，确认对话和来源的保存范围。</p>
+</section>
+<section><h2>06-05 今日与日历</h2>
+<p>区分计划日期和截止日期。未指定计划日期的任务保留未安排状态。保存后引导查看相应列表，安排建议仍需单独确认。</p>
+</section>
+<section><h2>06-06 联合验收</h2>
+<p>模拟模型与隔离数据库验证，真实模型和 OPPO 真机单独标注。合并 04-16 双标签复验。USB 验收继续禁止真实 AI。</p>
+</section>
+<section><h2>06-02 触摸保护补充</h2>
+<p>长按加号后，松手位置可能正好落在上次保留的确认按钮。智能面板忽略在面板外开始的触摸点击，用户需在面板内重新轻触才能确认。键盘操作保持可用。</p>
+</section>
+<section><h2>07 周期任务</h2>
+<p>从任务清单进入，选择每天、工作日、每周或每月，预览日期再确认。首版按次数生成 2 至 52 项，月末按原始日号对齐，短月取最后一天。每次都是独立的计划任务，适用已有容量限制。支持停掉未开始的未来安排，保留完成记录、改期、进行中和已确认时段。与按次数登记的灵活目标分开。</p>
+</section>
+<section><h2>08 备份恢复</h2>
+<p>在电脑端使用独立命令备份业务数据、核验文件、还原至独立新库。只接受当前应用支持的结构，排除会话、登录凭据和设备偏好。已有数据库不覆盖。文件含私人内容，建议放在项目外的受保护目录。更多页提供操作提示。</p>
+</section>
+<section><h2>09 跨设备访问</h2>
+<p>更多 → 数据与同步可查看当前访问方式。固定私网地址使用独立启动命令、已有受信任证书、同源登录与同一业务库。默认不启动，不改系统网络。USB 保持临时登录和隔离库，统一验收可明确使用本地示例，禁止转发到真实 AI。</p>
+</section>
+<section><h2>阶段安排</h2>
+<p>06 至 09 连续工程开发，05 留待 Android。一次联合检查涵盖双标签、两个 AI 入口、周期安排、备份与跨设备访问。模拟、隔离测试、真机验证分别记录。</p>
+<p>网络中断时保留已登录页面和未提交内容，服务器明确返回会话失效时回到登录。USB 联合验收使用单独的示例开关，两个面板都明确显示本地示例。升级 V12 验收库前自动生成并核验一份独立备份。旧版启动命令不会自动升级。私网服务要求显式提供绑定地址、端口、证书与账号信息，校验失败时不回退到明文。</p>
+</section>
+<section><h2>06 与 07 窄屏复核</h2>
+<p>草稿与周期预览采用中文日期。日期输入保留设备原生选择器。草稿保留全选、取消全选、清空日期和桌面回车发送，Shift 加回车换行。深色主题次要操作使用浅紫强调色。周期表单缩小上下留白，窄屏提交按钮与日期预览相邻，避免大段空白。</p>
+</section>
+<section><h2>开发验证与待验项</h2>
+<p>本地生产构建、130 项单元及集成测试、6 项连接与示例测试通过。浏览器回归先通过 20 项，调整后复跑本轮 5 项含追加的超时与保留旧稿测试，全部通过。已验证 320、390、768、1440 CSS px 的示例项目和周期预览、隔离 PostgreSQL 备份恢复及本机 HTTPS 启动。使用临时证书和本地示例。Windows 与 OPPO 的联合签收、真实 AI、真实私网连通性待记录，05 仍暂缓。</p>
+</section></main></body></html>

@@ -79,6 +79,7 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
           {online && !syncFailed ? "任务服务已连接" : "任务列表尚未同步"}</p>
         <button className="text-button" onClick={() => void onSync()}>刷新连接</button>
         {syncStatus && <p role="status">{syncStatus}</p>}
+        <ConnectionInfo/>
         {account}
       </>)}
       {section("trash", "回收站", online ? trash : unavailable, true)}
@@ -211,4 +212,28 @@ function GrowthFootprints({ api, onRelated }: { api: string; onRelated: (kind: "
       <button className="text-button" onClick={() => onRelated("goal")}>查看项目与目标</button>
     </div>
   </>;
+}
+
+function ConnectionInfo(){
+  const mode=document.documentElement.dataset.dayflowMode;
+  const [note,setNote]=useState("");
+  async function copy(){
+    try{await navigator.clipboard.writeText(location.origin);setNote("访问地址已复制");}
+    catch{setNote("可长按上方地址复制");}
+  }
+  return <div style={{overflowWrap:"anywhere"}}>
+    {mode==="private"?<>
+      <p>私网 HTTPS · 在能访问同一私网的设备上打开</p>
+      <p>{location.origin}</p>
+      <button className="text-button" onClick={copy}>复制访问地址</button>
+      {note&&<p role="status">{note}</p>}
+    </>:mode==="acceptance"||mode==="examples"?
+      <p>临时验收 · 服务关闭后地址失效{mode==="examples"?" · 仅本地 AI 示例":""}</p>:
+      <p>当前访问地址 {location.origin}</p>}
+    <details><summary>备份与恢复</summary>
+      <p>在电脑项目目录用 PowerShell 备份。文件含私人内容，请妥善保管。</p>
+      <code>{mode==="acceptance"||mode==="examples"?"npm.cmd run backup -- acceptance":"npm.cmd run backup -- save"}</code>
+      <p>恢复仅创建独立数据库，原有数据保持不变。请参阅项目联合验收指南。</p>
+    </details>
+  </div>;
 }

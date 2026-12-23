@@ -54,3 +54,17 @@ test('a replaced mapping is detected and preserved', () => {
   forwarding.close();
   assert.ok(!calls.some(args=>args.includes('--remove')));
 });
+
+test('joint acceptance registers only fixed local AI examples',async()=>{
+  const {exampleRoutes}=await import('./acceptance-examples.mjs');
+  const handlers=new Map();
+  exampleRoutes({post(path,action){handlers.set(path,action);}});
+  assert.equal(handlers.size,3);
+  for(const [path,action] of handlers){
+    let output;
+    action({body:{message:'do not echo'}},{json(value){output=value;}});
+    assert.ok(!JSON.stringify(output).includes('do not echo'));
+    if(path.endsWith('/secretary'))assert.deepEqual(output.drafts[1].dependsOn,[1]);
+    else assert.ok(output.draft||output.drafts.length===2);
+  }
+});

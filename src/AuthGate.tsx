@@ -7,7 +7,9 @@ import "./auth.css";
 export default function AuthGate(){
  const [state,setState]=useState<"loading"|"login"|"ready"|"error">(import.meta.env.PROD?"loading":"ready");
  const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(true),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
- async function check(){try{const r=await fetch("/api/auth/session",{cache:"no-store"});if(!r.ok)throw Error();setState((await r.json()).authenticated?"ready":"login");}catch{setState("error");}}
+ async function check(){try{const r=await fetch("/api/auth/session",{cache:"no-store"});if(!r.ok)throw Error();const data=await r.json();
+ document.documentElement.dataset.dayflowMode=data.mode||"";
+ setState(data.authenticated?"ready":"login");}catch{setState(current=>current==="ready"?current:"error");}}
  useEffect(()=>{if(!import.meta.env.PROD)return;void check();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void check();},30000);return()=>window.clearInterval(timer);},[]);
  async function login(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,remember})});const data=await r.json();if(!r.ok){setError(data.error||"登录失败");return;}setPassword("");await check();}catch{setError("连接失败，请重试");}finally{setBusy(false);}}
  if(state==="ready")return <App/>;

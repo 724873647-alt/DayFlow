@@ -548,3 +548,46 @@ body:has(.app-shell) { min-width: 0; }
   .calendar-workspace .calendar-grid { margin-block-start: 0; }
   .calendar-workspace .calendar-footprint-key { margin-block: 0 6px; }
 }
+
+/* Both assistant entry points share one compact review surface. */
+.app-shell .workspace-dialog.ai-panel[open] {
+  display:flex; flex-direction:column; width:min(520px,100%); height:auto;
+  max-height:calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow:hidden; background:var(--df-surface); color:var(--df-text);
+}
+.ai-panel .ai-scroll {min-height:0; overflow:auto; overscroll-behavior:contain; padding:14px; overflow-wrap:anywhere}
+.ai-panel .ai-actions,.ai-panel .ai-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ai-panel .ai-bar {flex:none;padding:8px 14px;justify-content:space-between;border-block:1px solid var(--df-divider)}
+.ai-panel .ai-bar:empty {display:none}
+.ai-panel .ai-bar span[role=status],.ai-panel .ai-bar small {width:100%;overflow-wrap:anywhere}
+.ai-panel button {border-radius:var(--df-radius-control);color:var(--df-accent);background:var(--df-accent-soft);padding:8px 12px;min-height:44px;border:0}
+.ai-panel button.primary {background:var(--df-primary);color:var(--df-on-primary)}
+.ai-panel button:disabled {opacity:.55}
+.ai-panel fieldset {border:none;margin:0;padding:0;min-width:0}
+.ai-panel label,.ai-panel summary {display:block;padding:8px 0;min-height:44px}
+.ai-panel summary {display:list-item;cursor:pointer}
+.ai-panel input:not([type=checkbox]),.ai-panel select,.ai-panel textarea {
+ display:block;width:100%;min-width:0;min-height:44px;margin-top:5px;padding:8px;
+ border:1px solid var(--df-control-border);border-radius:var(--df-radius-control);
+ background:var(--df-bg);color:inherit;font-size:16px;box-sizing:border-box
+}
+.ai-panel input[type=checkbox] {width:22px;height:22px;accent-color:var(--df-primary);vertical-align:middle}
+.ai-panel .ai-item {display:grid;grid-template-columns:36px minmax(0,1fr);padding:8px 0;border-bottom:1px solid var(--df-divider)}
+.ai-panel .ai-item>input {margin:10px 0}
+.ai-panel small {display:block;color:var(--df-muted);line-height:1.55}
+.ai-panel .ai-review {margin:18px 0}
+.ai-panel .ai-reply {white-space:pre-wrap;background:var(--df-accent-soft);padding:12px;border-radius:var(--df-radius-card)}
+@media(max-height:500px){.app-shell .workspace-dialog.ai-panel[open]{overflow:auto}.ai-panel .ai-scroll{overflow:visible;flex:none}}
+.series-dialog {overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.series-dialog fieldset {border:0;padding:0;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.series-dialog label:first-child {grid-column:1/-1}
+.series-dialog input,.series-dialog select {display:block;width:100%;min-width:0;font:inherit;min-height:44px;background:var(--df-bg);color:inherit;border:1px solid var(--df-control-border);border-radius:8px;padding:6px}
+.series-dialog button {min-height:44px}
+.series-dialog .primary-button {width:100%;border-radius:10px;color:var(--df-on-primary);background:var(--df-primary)}
+.series-dialog .series-row {border-top:1px solid var(--df-divider);padding:12px 0}
+.series-dates {max-height:120px;overflow:auto}
+@media(max-width:410px){.series-dialog fieldset {grid-template-columns:minmax(0,1fr)}}
+.series-dialog .modal-head {margin-bottom:4px}
+.series-dialog fieldset label {margin:0;color:var(--df-text)}
+.series-dialog fieldset label :is(input,select) {margin-top:4px}
+.series-dialog .series-dates {margin:8px 0;font-size:14px;line-height:1.55}

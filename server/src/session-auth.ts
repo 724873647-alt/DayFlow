@@ -17,7 +17,7 @@ export function installSessionAuth(app:Express,user:string,password:string,origi
   next();
  });
  app.get("/healthz",(_req,res)=>{res.status(200).send("ok");});
- app.get("/api/auth/session",async(req,res,next)=>{try{res.json({authenticated:await authenticated(req)});}catch(e){next(e);}});
+ app.get("/api/auth/session",async(req,res,next)=>{try{res.json({authenticated:await authenticated(req),mode:app.locals.dayflowMode});}catch(e){next(e);}});
  app.post("/api/auth/login",async(req,res,next)=>{
   const now=Date.now();if(now-windowStart>=60000){windowStart=now;attempts.clear();}
   const source=req.ip||req.socket.remoteAddress||"unknown";

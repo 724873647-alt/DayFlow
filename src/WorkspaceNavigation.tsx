@@ -99,6 +99,7 @@ export function WorkspaceDialog({ label, variant = "", onClose, children }: {
   label: string; variant?: string; onClose: () => void; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const startedInside = useRef(false);
   useLayoutEffect(() => {
     const element = dialog.current!;
     const trigger = document.activeElement;
@@ -110,6 +111,15 @@ export function WorkspaceDialog({ label, variant = "", onClose, children }: {
     };
   }, []);
   return <dialog ref={dialog} className={"workspace-dialog " + variant} aria-label={label}
+    onPointerDownCapture={()=>{startedInside.current=true;}}
+    onClickCapture={event=>{
+      // A long press can open a draft under the finger before its synthetic click.
+      if(variant.includes("ai-panel") && event.detail>0 && !startedInside.current){
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      startedInside.current=false;
+    }}
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => {
       if (event.target !== event.currentTarget) return;

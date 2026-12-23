@@ -10,7 +10,10 @@
     "dev:api": "tsx watch server/src/index.ts",
     "build": "tsc -b && tsc -p tsconfig.server.json && vite build",
     "start": "node dist-server/index.js",
+    "private": "npm run build && node dist-server/index.js --private",
+    "acceptance:joint": "npm run build && node scripts/acceptance.mjs --usb --joint",
     "db:migrate": "tsx server/src/migrate.ts",
+    "backup": "tsc -p tsconfig.server.json && node scripts/backup.mjs",
     "test": "vitest run",
     "test:mobile": "npm run build && node --test scripts/mobile-acceptance.test.mjs",
     "test:watch": "vitest"

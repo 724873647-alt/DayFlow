@@ -12,7 +12,8 @@ const host = '127.0.0.1';
 const port = 5188;
 const origin = 'http://' + host + ':' + port;
 const endpoint = 'tcp:' + port;
-const usb = process.argv[2] === '--usb';
+const usb = process.argv.includes('--usb');
+const joint = process.argv.includes('--joint');
 const sessions = new Set();
 const sessionStore = {
   async valid(hash) { return sessions.has(hash); },
@@ -24,7 +25,7 @@ const sessionStore = {
 };
 let server, pool, watchdog, deadline;
 const officialAdb = join(process.env.LOCALAPPDATA || '', 'DayFlowUsbCheck', 'platform-tools', 'adb.exe');
-const adbPath = process.argv[3] || (existsSync(officialAdb) ? officialAdb : 'adb.exe');
+const adbPath = process.argv.slice(2).find(value=>!value.startsWith("--")) || (existsSync(officialAdb) ? officialAdb : 'adb.exe');
 function adb(...args) {
   return execFileSync(adbPath, args, {
     encoding: 'utf8', windowsHide: true, timeout: 5000, stdio: ['ignore','pipe','pipe']
@@ -57,7 +58,15 @@ async function start() {
   ({pool} = await import('../dist-server/db.js'));
   const {rows:[db]} = await pool.query(
     'SELECT current_database() AS name, max(version) AS version FROM dayflow_schema_migrations');
-  if (db.name !== 'dayflow_v2_acceptance' || db.version !== 12) throw Error('验收库版本不符，需要 V12。');
+  if (db.name !== 'dayflow_v2_acceptance' || ![12,13].includes(db.version)) throw Error('验收库名称或版本不符。');
+  if (db.version === 12) {
+    if (!joint) throw Error('验收库需要 V13。请使用联合验收命令先备份再升级。');
+    const {saveFile}=await import('./backup.mjs');
+    const {runMigrations}=await import('../dist-server/migration-runner.js');
+    const {migrations}=await import('../dist-server/migrations.js');
+    console.log('验收库 V12 备份已核验',await saveFile(pool,'../DayFlow-Backups'));
+    await runMigrations(pool,migrations);
+  }
   const {router} = await import('../dist-server/routes.js');
   const app = express();
   app.disable('x-powered-by');
@@ -68,6 +77,12 @@ async function start() {
   app.use(express.json({limit:'1mb'}));
   const password = randomBytes(9).toString('base64url');
   installSessionAuth(app,'oppo',password,origin,sessionStore,'acceptance');
+  app.locals.dayflowMode=joint?'examples':'acceptance';
+  if(joint){
+    const {exampleRoutes}=await import('./acceptance-examples.mjs');
+    exampleRoutes(app);
+    console.log('联合验收仅使用固定 AI 示例。');
+  }
   app.use('/api/ai',(_req,res) => res.status(403).json({error:'验收模式未开放 AI'}));
   app.use('/api',router);
   app.use('/api',(_req,res) => res.sendStatus(404));
@@ -90,7 +105,7 @@ async function start() {
     },5000);
   }
   deadline = setTimeout(stop,60*60*1000);
-  console.log('dayflow_v2_acceptance V12 | '+(usb?'USB 已连接':'仅电脑')+' | '+origin);
+  console.log('dayflow_v2_acceptance V13 | '+(usb?'USB 已连接':'仅电脑')+' | '+origin);
   console.log('账号 oppo，本次口令 '+password+'。输入 q 回车关闭，最长 60 分钟。');
 }
 try {

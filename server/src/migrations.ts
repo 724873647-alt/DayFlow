@@ -315,4 +315,16 @@ CREATE TRIGGER project_completed_at_trigger BEFORE INSERT OR UPDATE OF status ON
  FOR EACH ROW EXECUTE FUNCTION record_project_completed_at();
 CREATE INDEX flexible_goal_events_period_idx ON flexible_goal_events(goal_id,period_start,recorded_at DESC);
 ` },
+  { version: 13, name: "finite_task_series", sql: `
+CREATE TABLE task_series (
+ id uuid PRIMARY KEY,
+ definition jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ stopped_at timestamptz
+);
+ALTER TABLE tasks ADD COLUMN series_id uuid REFERENCES task_series(id) ON DELETE RESTRICT,
+ ADD COLUMN series_date text,
+ ADD CONSTRAINT tasks_series_pair CHECK ((series_id IS NULL) = (series_date IS NULL)),
+ ADD CONSTRAINT tasks_series_occurrence UNIQUE(series_id,series_date);
+` },
 ];

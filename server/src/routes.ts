@@ -1,3 +1,4 @@
+import { occurrences, rule } from "./recurrence.js";
 import { goalRouter } from "./flexible-goals.js";
 import { backwardPlan } from "./project-planning.js";
 import { searchWeb } from "./web-search.js";
@@ -114,14 +115,16 @@ router.post("/tasks/:id/restore", async (req,res,next)=>{
 router.put("/tasks/sync", (_req,res)=>res.status(410).json({error:"Task sync has been retired. Use the individual task and batch create endpoints."}));
 router.post("/ai/chat", async (req,res)=>{ const message=z.string().trim().min(1).max(4000).safeParse(req.body?.message); if(!message.success)return res.status(400).json({error:"A message is required"}); const key=process.env.AI_API_KEY; const model=process.env.AI_MODEL; const base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,""); if(!key||!model)return res.status(503).json({error:"AI provider is not configured",reply:"AI 服务尚未配置。请在服务端设置 AI_API_KEY 和 AI_MODEL 后再使用；不会用模拟内容冒充真实 AI 回复。"}); try { const response=await fetch(base+"/chat/completions",{method:"POST",headers:{"Authorization":`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:"你是 DayFlow 个人工作台助手。请用简体中文回答，清晰、务实、友好。用户要求创建任务时先整理建议并等待确认，不要声称已写入任务。"}, {role:"user",content:message.data}]})}); if(!response.ok){const body=await response.text(); console.error("AI provider error",response.status,body.slice(0,500)); return res.status(502).json({error:"AI provider request failed",reply:"AI 服务暂时无法完成请求，请检查模型配置或稍后重试。"});} const data=await response.json() as {choices?:{message?:{content?:string}}[]}; res.json({reply:data.choices?.[0]?.message?.content??"模型未返回文本内容。"}); } catch(err){console.error("AI request failed",err);res.status(502).json({error:"AI provider unavailable",reply:"暂时无法连接 AI 服务，请稍后重试。"});} });
 
-const draftSchema=z.object({title:z.string().trim().min(1).max(240),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().refine(v=>v===null||(!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v)),priority:z.enum(["low","medium","high"]),category:z.string().trim().min(1).max(80),estimatedMinutes:minutesSchema});
+const draftFields=z.object({title:z.string().trim().min(1).max(240),dueDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().refine(v=>v===null||(!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v)),priority:z.enum(["low","medium","high"]),category:z.string().trim().min(1).max(80),estimatedMinutes:minutesSchema});
+const draftSchema=draftFields.extend({plannedDate:draftFields.shape.dueDate.optional()});
+const dateGuidance="plannedDate 为明确计划执行日，dueDate 为截止日，均为 YYYY-MM-DD 或 null。只说某天做不代表当天截止。不要擅自安排日期，有歧义先澄清。";
 router.post("/ai/task-draft",async(req,res)=>{
  const input=z.object({message:z.string().trim().min(1).max(4000),today:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).safeParse(req.body);
  if(!input.success)return res.status(400).json({error:"请输入任务描述"});
  const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
  if(!key||!model)return res.status(503).json({error:"AI 服务尚未配置"});
  try{
- const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:"你是任务草稿解析器。今天是 "+input.data.today+"（用户本地日期）。只输出一个 JSON 对象，字段 title、dueDate（YYYY-MM-DD 或 null）、priority（low/medium/high，默认 medium）、category（默认 收件箱）。只提取一个明确任务；不明确或包含多个任务时输出 null。不要编造日期，不要声称已保存，不要输出 Markdown。另输出 estimatedMinutes（预计实际投入分钟数，1至10080的整数，无法估计时为 null；优先采用用户明确提供的耗时，不是截止时间）。"}, {role:"user",content:input.data.message}]}),signal:AbortSignal.timeout(90000)});
+ const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:dateGuidance+"你是任务草稿解析器。今天是 "+input.data.today+"（用户本地日期）。只输出一个 JSON 对象，字段 title、plannedDate、dueDate（YYYY-MM-DD 或 null）、priority（low/medium/high，默认 medium）、category（默认 收件箱）。只提取一个明确任务；不明确或包含多个任务时输出 null。不要编造日期，不要声称已保存，不要输出 Markdown。另输出 estimatedMinutes（预计实际投入分钟数，1至10080的整数，无法估计时为 null；优先采用用户明确提供的耗时，不是截止时间）。"}, {role:"user",content:input.data.message}]}),signal:AbortSignal.timeout(90000)});
  if(!response.ok)return res.status(502).json({error:"模型请求失败，请检查额度或稍后重试"});
  const data=await response.json() as {choices?:{message?:{content?:string}}[]};
  const raw=data.choices?.[0]?.message?.content?.trim()||"";
@@ -137,7 +140,7 @@ router.post("/ai/task-breakdown",async(req,res)=>{
  const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
  if(!key||!model)return res.status(503).json({error:"AI 服务尚未配置"});
  try{
- const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:"你是任务草稿解析器。今天是 "+input.data.today+"（用户本地日期）。只输出一个包含 1 至 10 个可执行子任务的 JSON 数组，每项字段 title、dueDate（YYYY-MM-DD 或 null）、priority（low/medium/high，默认 medium）、category（默认 收件箱）。按执行顺序拆解目标，避免重复，不明确时输出空数组。不要编造日期，不要声称已保存，不要输出 Markdown。另输出 estimatedMinutes（预计实际投入分钟数，1至10080的整数，无法估计时为 null；优先采用用户明确提供的耗时，不是截止时间）。"}, {role:"user",content:input.data.message}]}),signal:AbortSignal.timeout(90000)});
+ const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},body:JSON.stringify({model,messages:[{role:"system",content:dateGuidance+"你是任务草稿解析器。今天是 "+input.data.today+"（用户本地日期）。只输出一个包含 1 至 10 个可执行子任务的 JSON 数组，每项字段 title、plannedDate、dueDate（YYYY-MM-DD 或 null）、priority（low/medium/high，默认 medium）、category（默认 收件箱）。按执行顺序拆解目标，避免重复，不明确时输出空数组。不要编造日期，不要声称已保存，不要输出 Markdown。另输出 estimatedMinutes（预计实际投入分钟数，1至10080的整数，无法估计时为 null；优先采用用户明确提供的耗时，不是截止时间）。"}, {role:"user",content:input.data.message}]}),signal:AbortSignal.timeout(90000)});
  if(!response.ok)return res.status(502).json({error:"模型请求失败，请检查额度或稍后重试"});
  const data=await response.json() as {choices?:{message?:{content?:string}}[]};
  const raw=data.choices?.[0]?.message?.content?.trim()||"";
@@ -148,12 +151,49 @@ router.post("/ai/task-breakdown",async(req,res)=>{
 });
 
 
+// All rows of a batch are inserted in one transaction. Its first UUID is a receipt,
+// including after a later soft deletion. Never create anything during reconciliation.
+router.get("/assistant-saves/:kind/:id",async(req,res,next)=>{
+ try {
+  const id=z.string().uuid().parse(req.params.id);
+  const kind=z.enum(["project","task"]).parse(req.params.kind);
+  const result=await pool.query(kind==="project"
+    ? "SELECT 1 FROM personal_projects WHERE id=$1"
+    : "SELECT 1 FROM tasks WHERE id=$1",[id]);
+  res.set("Cache-Control","no-store").json({saved:!!result.rowCount});
+ }catch(e){next(e);}
+});
+
+type PlannedDraft={id:string;plannedDate?:string|null;dueDate?:string|null};
+async function prepareDates(client:PoolClient,tasks:PlannedDraft[],zone:unknown){
+ const dated=tasks.filter(t=>t.plannedDate);
+ if(!dated.length)return;
+ const timeZone=planningZone.parse(zone);
+ const today=planningToday(timeZone);
+ for(const task of dated){
+  if(task.plannedDate!<today)throw new TaxonomyError(409,"不能安排到过去日期");
+  if(task.dueDate&&task.plannedDate!>task.dueDate)throw new TaxonomyError(409,"计划日期晚于截止日期");
+ }
+ await lockPlanning(client);
+ return async()=>{
+  for(const task of dated){
+   const conflict=await validateManualMove(client,{id:task.id,to:task.plannedDate!},today);
+   if(conflict)throw new TaxonomyError(409,conflict);
+  }
+  const dates=[...new Set(dated.map(task=>task.plannedDate!))].sort();
+  if(await exceedsPlanningCapacity(client,dates,today,timeZone))
+   throw new TaxonomyError(409,"安排容量已不足，请调整计划日期");
+ };
+}
+
 router.post("/tasks/batch",async(req,res,next)=>{
  try{
- const list=z.array(taskSchema.extend({dueDate:draftSchema.shape.dueDate,category:draftSchema.shape.category})).min(1).max(10).parse(req.body?.tasks);
+ const list=z.array(taskSchema.extend({plannedDate:draftSchema.shape.plannedDate,dueDate:draftSchema.shape.dueDate,category:draftSchema.shape.category})).min(1).max(10).parse(req.body?.tasks);
  const tasks=await inTransaction(async client=>{
+   const check=await prepareDates(client,list,req.body.planningTimeZone);
    const created=[];
-   for(const task of list) created.push(await createTask(client,task,null));
+   for(const task of list) created.push(await createTask(client,task,task.plannedDate??null));
+   await check?.();
    return created;
  });
  res.status(201).json({tasks});
@@ -537,7 +577,7 @@ router.post("/ai/secretary",async(req,res)=>{
  const key=process.env.AI_API_KEY,model=process.env.AI_MODEL,base=(process.env.AI_BASE_URL||"https://api.openai.com/v1").replace(/\/$/,"");
  if(!key||!model)return res.status(503).json({error:"AI 服务尚未配置"});
  const enabled=p.data.allowSearch&&process.env.WEB_SEARCH_ENABLED==="true"&&!!process.env.TAVILY_API_KEY;
- const system="你是 DayFlow 个人秘书。今天是 "+p.data.today+"。简单任务直接给草稿，复杂目标先询问必要信息。涉及最新政策、签证等需要外部事实时必须 kind=research 并生成最多3条通用搜索关键词，优先官方机构，禁止姓名、地址、联系方式、证件号及其他个人信息。缺信息 kind=clarify，普通回答 kind=answer，可确认任务 kind=draft。只输出 JSON 对象 reply,kind,queries,drafts。每项任务 title,dueDate(YYYY-MM-DD或null),priority(low/medium/high),category,estimatedMinutes(1至10080整数或null)。每项另含 dependsOn（前置任务的1起始编号数组，无依赖为空数组）及 waitDays（执行后外部等待自然日，未知则0并在reply说明，不得编造政策周期）。最多10项。不要将建议日期冒充截止日期，不将等待时间算作人工耗时。未确认不得声称保存。没有实际搜索资料不得声称联网或编造来源。";
+ const system=dateGuidance+"你是 DayFlow 个人秘书。今天是 "+p.data.today+"。简单任务直接给草稿，复杂目标先询问必要信息。涉及最新政策、签证等需要外部事实时必须 kind=research 并生成最多3条通用搜索关键词，优先官方机构，禁止姓名、地址、联系方式、证件号及其他个人信息。缺信息 kind=clarify，普通回答 kind=answer，可确认任务 kind=draft。只输出 JSON 对象 reply,kind,queries,drafts。每项任务 title,plannedDate,dueDate(YYYY-MM-DD或null),priority(low/medium/high),category,estimatedMinutes(1至10080整数或null)。每项另含 dependsOn（前置任务的1起始编号数组，无依赖为空数组）及 waitDays（执行后外部等待自然日，未知则0并在reply说明，不得编造政策周期）。最多10项。不要将建议日期冒充截止日期，不将等待时间算作人工耗时。未确认不得声称保存。没有实际搜索资料不得声称联网或编造来源。";
  async function call(extra:string){const response=await fetch(base+"/chat/completions",{method:"POST",headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},signal:AbortSignal.timeout(90000),body:JSON.stringify({model,messages:[{role:"system",content:system+extra},...p.data!.messages]})});if(!response.ok)throw Error();const data=await response.json() as {choices?:{message?:{content?:string}}[]};return secretaryReply.parse(JSON.parse((data.choices?.[0]?.message?.content??"").trim().replace(/^\x60\x60\x60(?:json)?\s*/i,"").replace(/\s*\x60\x60\x60$/,"")));}
  try{
  let result=await call("");let sources:Awaited<ReturnType<typeof searchWeb>>=[];let researchStatus="not_needed";
@@ -618,6 +658,7 @@ router.post("/projects",async(req,res,next)=>{
   try{backwardPlan(input.tasks.map(task=>({...task,dueDate:task.dueDate??null})),input.targetDate??"2099-12-31","2000-01-01");}
   catch{return res.status(400).json({error:"项目任务依赖无效或缺少前置任务"});}
   await inTransaction(async client=>{
+   const check=await prepareDates(client,input.tasks,req.body.planningTimeZone);
    const categoryId=await projectCategory(client,input.categoryId);
    await client.query("INSERT INTO personal_projects(id,title,goal,target_date,conversation,sources,status,category_id) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)",
     [input.id,input.title,input.goal,input.targetDate,JSON.stringify(input.conversation),JSON.stringify(input.sources),input.status,categoryId]);
@@ -625,6 +666,7 @@ router.post("/projects",async(req,res,next)=>{
    for(const task of input.tasks)await createTask(client,{
     ...task,categoryId:task.categoryId??(input.categoryId?categoryId:undefined),tagIds:task.tagIds??input.tagIds,
    },task.plannedDate??null,{id:input.id,dependsOn:task.dependsOn,waitDays:task.waitDays});
+   await check?.();
   });
   res.status(201).json({id:input.id});
  }catch(e){next(e);}
@@ -787,6 +829,68 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  if(days.some(d=>d.load>d.budget)){await c.query("ROLLBACK");return res.status(409).json({error:"项目安排容量不足，请调整任务日期或时间设置"});}
  await c.query("COMMIT");res.json({ok:true});
  }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}}catch(e){next(e);}
+});
+
+const seriesInput=rule.extend({
+  id:z.string().uuid(), title:z.string().trim().min(1).max(240),
+  estimatedMinutes:minutesSchema, planningTimeZone:planningZone,
+});
+router.post("/series/preview",(req,res,next)=>{
+  try{res.json({dates:occurrences(rule.parse(req.body))});}catch(error){next(error);}
+});
+router.post("/series",async(req,res,next)=>{
+  try{
+    const input=seriesInput.parse(req.body);
+    const dates=occurrences(input);
+    const created=await inTransaction(async client=>{
+      await lockPlanning(client);
+      const old=await client.query("SELECT definition FROM task_series WHERE id=$1",[input.id]);
+      if(old.rowCount) {
+        const same=await client.query("SELECT definition=$2::jsonb AS same FROM task_series WHERE id=$1",[input.id,input]);
+        if(!same.rows[0].same)throw new TaxonomyError(409,"当前标识已被使用，请重新预览");
+        return false;
+      }
+      const today=planningToday(input.planningTimeZone);
+      if(dates[0]<today)throw new TaxonomyError(409,"请从今天或未来日期开始");
+      await client.query("INSERT INTO task_series(id,definition) VALUES ($1,$2)",[input.id,input]);
+      await client.query(`INSERT INTO tasks(id,title,estimated_minutes,planned_date,series_id,series_date)
+        SELECT gen_random_uuid(),$1,$2,d,$3,d FROM unnest($4::text[]) AS dates(d)`,
+        [input.title,input.estimatedMinutes,input.id,dates]);
+      if(await exceedsPlanningCapacity(client,dates,today,input.planningTimeZone))
+        throw new TaxonomyError(409,"部分日期容量不足，整组未创建。请调整频率、开始日或估时");
+      return true;
+    });
+    res.status(created?201:200).json({id:input.id,dates});
+  }catch(error){next(error);}
+});
+router.get("/series",async(_req,res,next)=>{
+  try{
+    const result=await pool.query(`SELECT s.id,s.definition,s.stopped_at AS "stoppedAt",
+      count(t.id)::int AS total,count(t.id) FILTER(WHERE completed)::int AS done
+      FROM task_series s LEFT JOIN tasks t ON t.series_id=s.id AND t.deleted_at IS NULL
+      GROUP BY s.id ORDER BY s.created_at DESC`);
+    res.json({series:result.rows});
+  }catch(error){next(error);}
+});
+router.post("/series/:id/stop",async(req,res,next)=>{
+  try{
+    const id=z.string().uuid().parse(req.params.id);
+    const removed=await inTransaction(async client=>{
+      await lockPlanning(client);
+      const result=await client.query("SELECT definition,stopped_at FROM task_series WHERE id=$1 FOR UPDATE",[id]);
+      if(!result.rowCount)throw new TaxonomyError(404,"周期任务不存在");
+      if(result.rows[0].stopped_at)return 0;
+      const today=planningToday(seriesInput.parse(result.rows[0].definition).planningTimeZone);
+      const cancelled=await client.query(`UPDATE tasks t SET deleted_at=clock_timestamp(),updated_at=clock_timestamp()
+        WHERE series_id=$1 AND NOT completed AND NOT in_progress AND deleted_at IS NULL
+        AND planned_date=series_date AND series_date>$2
+        AND NOT EXISTS(SELECT 1 FROM daily_schedules WHERE schedule->'blocks' @>
+          jsonb_build_array(jsonb_build_object('taskId',t.id::text)))`,[id,today]);
+      await client.query("UPDATE task_series SET stopped_at=clock_timestamp() WHERE id=$1",[id]);
+      return cancelled.rowCount;
+    });
+    res.json({removed});
+  }catch(error){next(error);}
 });
 
 router.use(goalRouter);

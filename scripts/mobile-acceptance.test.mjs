@@ -690,3 +690,173 @@ test('04-16 · both goal tabs and the matching creation action stay above a long
     }
   }
 });
+
+const draft06 = title => ({title, dueDate:null, category:'收件箱', priority:'medium', estimatedMinutes:15});
+test('06-01/02/03 quick entry protects edits, cancels late results and reconciles a lost response', async t => {
+  const page = await login(t,'more');
+  await page.setViewportSize({width:320,height:680});
+  const quick = () => touch(page,button(page,'快捷创建'),0,0,650);
+  const title = '审核'+randomUUID();
+  const panel = page.locator('.ai-panel');
+  const input = page.getByLabel('智能录入内容');
+  let writes = 0, release;
+  const late = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  await page.route('**/api/ai/task-breakdown',async route=>{
+    calls++;
+    if(calls===2)return route.abort();
+    if(calls===3)await late;
+    await route.fulfill({json:{drafts:[draft06('联系场地'),draft06('提交方案')]}});
+  });
+  await page.route('**/api/tasks/batch',async route=>{
+    writes++;
+    assert.equal((await route.fetch()).status(),201);
+    await route.abort();
+  });
+  await quick();
+  await input.fill('准备活动');
+  await button(page,'智能拆解').click();
+  await summary(panel,'联系场地');
+  await panel.getByLabel('任务名称').first().fill(title);
+  await page.getByLabel('采纳第2项').uncheck();
+  await panel.getByLabel('计划日期').first().fill('2032-01-05');
+  await panel.getByLabel('截止日期').first().fill('2032-01-04');
+  assert.ok(await button(page,'确认创建').isDisabled());
+  await panel.getByLabel('截止日期').first().fill('2032-01-06');
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth && el.querySelector('.ai-scroll').scrollWidth<=el.querySelector('.ai-scroll').clientWidth));
+  await button(page,'智能拆解').click();
+  await visible(panel.getByText('暂时无法生成',{exact:false}));
+  await button(page,'智能拆解').click();
+  await visible(button(page,'停止生成'));
+  await button(page,'停止生成').click();
+  release();
+  await page.keyboard.press('Escape');
+  await button(page,'个人秘书').click();
+  assert.equal(await input.inputValue(),'');
+  await button(panel,'关闭').click();
+  await quick();
+  assert.equal(await input.inputValue(),'准备活动');
+  assert.ok(!await page.getByLabel('采纳第2项').isChecked());
+  assert.equal(writes,0);
+  await button(page,'确认创建').evaluate(el=>{el.click();el.click();});
+  await button(page,'核对保存结果').click();
+  await hidden(panel);
+  assert.equal(writes,1);
+  assert.deepEqual((await pool.query('SELECT planned_date::text, due_date::text FROM tasks WHERE title=$1',[title])).rows,
+    [{planned_date:'2032-01-05',due_date:'2032-01-06'}]);
+  const pc=await login(t,'tasks',false);
+  await visible(card(pc,title));
+});
+
+test('06-04 project restores prerequisites and retries an undelivered request with the same IDs',async t=>{
+  const page=await login(t,'more');
+  const panel=page.locator('.ai-panel');
+  const title='项目'+randomUUID();
+  const bodies=[];
+  await page.route('**/api/ai/secretary',route=>route.fulfill({json:{kind:'draft',reply:'请确认两项',
+    drafts:[draft06('预订'),{...draft06('开会'),dependsOn:[1]}],sources:[]}}));
+  await page.route('**/api/projects',async route=>{
+    if(route.request().method()!=='POST')return route.continue();
+    bodies.push(route.request().postData());
+    if(bodies.length===1)return route.abort();
+    await route.continue();
+  });
+  await button(page,'个人秘书').click();
+  await page.getByLabel('智能录入内容').fill(title);
+  await button(page,'发送聊天').click();
+  await page.getByLabel('采纳第1项').uncheck();
+  await page.getByLabel('保存为项目').check();
+  assert.ok(await button(page,'确认创建项目').isDisabled());
+  await button(page,'补选前置任务').click();
+  assert.equal(bodies.length,0);
+  await button(page,'确认创建项目').click();
+  await button(page,'核对保存结果').click();
+  await button(page,'重试原提交').click();
+  await hidden(panel);
+  assert.equal(bodies.length,2);
+  assert.equal(bodies[0],bodies[1]);
+  const {id,tasks}=JSON.parse(bodies[0]);
+  assert.deepEqual(tasks[1].dependsOn,[tasks[0].id]);
+  assert.equal((await pool.query('SELECT 1 FROM tasks WHERE project_id=$1 AND planned_date IS NULL',[id])).rowCount,2);
+});
+
+test('07-03 mobile series preview, creation and stopping appear on another device',async t=>{
+  const page=await login(t,'tasks');
+  const name='复盘'+randomUUID();
+  await button(page,'周期任务').click();
+  const panel=page.getByRole('dialog',{name:'周期任务'});
+  await panel.getByLabel('周期任务名称').fill(name);
+  await panel.getByLabel('开始日期').fill('2032-03-01');
+  await panel.getByLabel('次数').fill('3');
+  await button(panel,'预览日期').click();
+  await visible(panel.getByText('2032年3月1日 · 2032年3月8日 · 2032年3月15日'));
+  assert.equal((await pool.query('SELECT id FROM tasks WHERE title=$1',[name])).rowCount,0);
+  await button(panel,'确认创建 3 项').click();
+  await visible(panel.getByText('已创建 3 项计划任务'));
+  const desktop=await login(t,'tasks',false);
+  await visible(card(desktop,name).first());
+  assert.equal(await card(desktop,name).count(),3);
+  page.once('dialog',dialog=>dialog.accept());
+  await button(panel,'停止后续安排').click();
+  await visible(panel.getByText('已停止，移入已删除任务 3 项，可逐项恢复'));
+  await refresh(desktop);
+  await hidden(card(desktop,name).first());
+});
+
+test('06-06 and 09-03 joint examples never fall through to AI and the access mode is visible',async t=>{
+  const page=await login(t,'more');
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{authenticated:true,mode:'examples'}}));
+  await page.reload();
+  await summary(page,'数据与同步');
+  await visible(page.getByText('临时验收',{exact:false}));
+  await button(page,'个人秘书').click();
+  await visible(page.getByText('个人秘书 · 本地示例'));
+  assert.equal(await page.getByLabel('允许本次对话按需联网搜索').count(),0);
+  await page.keyboard.press('Escape');
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{authenticated:true,mode:'private'}}));
+  await page.reload();
+  await summary(page,'数据与同步');
+  await visible(button(page,'复制访问地址'));
+  await visible(page.getByText(origin,{exact:true}));
+});
+
+test('06-07 timeout, keeping an old draft, and retrying an explicit rejection preserve edits',async t=>{
+  const page=await login(t,'more',false);
+  await page.evaluate(()=>{
+    const timer=window.setTimeout.bind(window);
+    window.draftAttempts=0;
+    window.setTimeout=(fn,ms,...args)=>timer(fn,ms===95000&&++window.draftAttempts===2?250:ms,...args);
+  });
+  const title='单条'+randomUUID();
+  let calls=0,posts=0;
+  await page.route('**/api/ai/task-draft',async route=>{
+    calls++;
+    if(calls===2)await new Promise(resolve=>setTimeout(resolve,500));
+    await route.fulfill({json:{draft:draft06('原稿')}});
+  });
+  await page.route('**/api/tasks/batch',async route=>{
+    posts++;
+    if(posts===1)return route.fulfill({status:409,json:{error:'计划冲突，请调整日期'}});
+    await route.continue();
+  });
+  await button(page,'快捷创建').click();
+  await button(page,'智能录入').click();
+  const panel=page.locator('.ai-panel');
+  await page.getByLabel('智能录入内容').fill('整理资料');
+  await button(panel,'解析任务').click();
+  await summary(panel,'原稿');
+  await panel.getByLabel('任务名称').fill(title);
+  await button(panel,'解析任务').click();
+  await visible(panel.getByText('生成超时',{exact:false}));
+  page.once('dialog',dialog=>dialog.dismiss());
+  await button(panel,'解析任务').click();
+  await visible(panel.getByText('已保留原草稿和输入'));
+  assert.equal(await panel.getByLabel('任务名称').inputValue(),title);
+  assert.equal(posts,0);
+  await button(panel,'确认创建').click();
+  await visible(panel.getByText('计划冲突，请调整日期'));
+  assert.equal(await panel.getByLabel('任务名称').inputValue(),title);
+  await button(panel,'确认创建').click();
+  await visible(card(page,title));
+  assert.equal((await pool.query('SELECT 1 FROM tasks WHERE title=$1 AND planned_date IS NULL',[title])).rowCount,1);
+});
