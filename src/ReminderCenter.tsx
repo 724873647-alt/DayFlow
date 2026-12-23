@@ -40,7 +40,9 @@ export function ReminderCenter({api,refresh,onView,onSettings}:{
    return <li key={item.kind+item.id}>
      <button className="reminder-link" onClick={()=>onView(item)}>
        <strong>{item.title}</strong>
-       <small>{names[item.kind]} · {item.detail}{item.date&&" · "+displayDate(item.date)}</small>
+       <small><span>{names[item.kind]} · {item.detail}</span>
+         {item.date&&<time dateTime={item.date}>{displayDate(item.date)}</time>}
+       </small>
      </button>
      <button className="text-button" disabled={busy} onClick={()=>toggle(item)}>{item.dismissed?"撤销忽略":"今日忽略"}</button>
    </li>;

@@ -883,6 +883,13 @@ test('05/14 authenticated inbox, account dismissal, direct navigation and undo',
   const item=(page,name)=>page.locator('.reminder-center li').filter({has:page.getByText(name,{exact:true})});
   await visible(item(phone,title));
   assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const projectDate=item(phone,'项目'+title).locator('time');
+  assert.equal(await projectDate.innerText(),'2020年5月1日');
+  assert.ok(await projectDate.evaluate(date=>{
+    const range=document.createRange();
+    range.selectNodeContents(date);
+    return range.getClientRects().length===1;
+  }));
   let rejectOnce=true;
   await phone.route('**/api/reminders',route=>{
     if(route.request().method()!=='PUT'||!rejectOnce)return route.continue();

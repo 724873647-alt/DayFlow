@@ -55,6 +55,6 @@
 .reminder-center li {display:flex;align-items:center;gap:8px;border-top:1px solid var(--df-divider)}
 .reminder-center .reminder-link {flex:1;min-width:0;text-align:left;background:transparent;color:inherit;border:0;padding:12px 0;overflow-wrap:anywhere}
 .reminder-center li .text-button {flex:none}
-.reminder-center small {display:block;color:var(--df-muted);line-height:1.55}
+.reminder-center small {display:flex;flex-wrap:wrap;column-gap:8px;color:var(--df-muted);line-height:1.55}
 .reminder-center summary {cursor:pointer;padding:12px 0;min-height:44px}
 .reminder-center .workspace-actions {display:flex;gap:12px;flex-wrap:wrap}

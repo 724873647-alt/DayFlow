@@ -305,7 +305,10 @@ public final class MainActivity extends Activity {
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
-                if (view==web && req.isForMainFrame()) showReconnect();
+                if (view==web && req.isForMainFrame()) {
+                    if(trusted.usb)android.util.Log.w("DayFlow","USB page load failed: "+error.getErrorCode());
+                    showReconnect();
+                }
             }
 
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse response) {

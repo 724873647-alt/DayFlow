@@ -28,16 +28,19 @@ def wait(description, read, seconds=45):
         time.sleep(1)
     raise AssertionError(description)
 
+def screen():
+    xml = shell("uiautomator", "dump", "/sdcard/dayflow.xml")
+    if "dumped" not in xml.lower():
+        return []
+    return [n.attrib for n in ET.fromstring(shell("cat", "/sdcard/dayflow.xml")).iter("node")]
+
 def tap(label, resource=False):
     def locate():
         try:
-            xml = shell("uiautomator", "dump", "/sdcard/dayflow.xml")
+            nodes = screen()
         except subprocess.CalledProcessError:
             return None
-        if "dumped" not in xml.lower():
-            return None
-        for node in ET.fromstring(shell("cat", "/sdcard/dayflow.xml")).iter("node"):
-            attrs = node.attrib
+        for attrs in nodes:
             if (attrs["resource-id"].endswith("/" + label) if resource else attrs["text"] == label):
                 return re.findall(r"\d+", attrs["bounds"])
     x1, y1, x2, y2 = map(int, wait("found " + label, locate))
@@ -46,25 +49,40 @@ def tap(label, resource=False):
 
 # Mirror the USB session's cookie attributes and the dialog/hash hooks of the web client.
 seen = set()
+authenticated = set()
 marker = "__Host-dayflow=ci-fixture"
 class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
-    def do_GET(self):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length",0)))
+        if self.path != "/api/auth/login" or self.headers.get("Origin") != "http://127.0.0.1:5188":
+            self.send_error(403)
+            return
+        seen.add(self.path)
         self.send_response(200)
+        self.send_header("Set-Cookie",marker+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600")
+        self.send_header("Content-Type","application/json")
+        self.end_headers()
+        self.wfile.write(b'{"authenticated":true}')
+
+    def do_GET(self):
+        seen.add(self.path)
+        if marker in self.headers.get("Cookie", ""):
+            authenticated.add(self.path)
+        self.send_response(200)
+        self.send_header("Cache-Control","no-store")
         self.send_header("Content-Type","text/html; charset=utf-8")
-        if self.path == "/":
-            self.send_header("Set-Cookie", marker+"; Path=/; Secure; HttpOnly; SameSite=Strict")
-        elif marker in self.headers.get("Cookie", ""):
-            seen.add(self.path)
         self.end_headers()
         if self.path == "/":
             self.wfile.write(b"""<!doctype html><dialog>DayFlow</dialog><script>
+            window.onerror=()=>fetch("/script-error");
+            fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})
+              .then(r=>fetch(r.ok?"/ready":"/login-error"));
             let d=document.querySelector("dialog");
             d.addEventListener("cancel",()=>{d.close();fetch("/cancel")});
             d.showModal();
             onhashchange=()=>{if(location.hash==="#/inbox")fetch("/inbox")};
-            fetch("/ready");
             </script>""")
 
 assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
@@ -80,8 +98,12 @@ try:
     with http.server.ThreadingHTTPServer(("127.0.0.1",5188),Fixture) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         adb("reverse","tcp:5188","tcp:5188")
+        print("USB mapping",adb("reverse","--list"))
         tap("重新连接")
-        wait("USB reconnect, WebView script and secure session cookie", lambda: "/ready" in seen)
+        time.sleep(3)
+        if "/" not in seen and any(item["text"]=="重新连接" for item in screen()):
+            tap("重新连接")
+        wait("USB reconnect and WebView script", lambda: "/ready" in seen, 15)
         shell("input","keyevent","KEYCODE_BACK")
         wait("system back closes dialog",lambda: "/cancel" in seen)
         tap("设备设置")
@@ -92,9 +114,11 @@ try:
              lambda: ("|"+app+"|402|") in shell("dumpsys","notification"),110)
         shell("am","start","-W","-n",activity,"-a",app+".OPEN_INBOX")
         wait("notification action opens inbox",lambda: "/inbox" in seen)
+        assert "/ready" in authenticated and "/inbox" in authenticated, "Secure login cookie missing"
+        print("Passed: same-origin login and secure session cookie")
         server.shutdown()
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])
-    print("Fixture requests:", sorted(seen))
-    xml = shell("cat","/sdcard/dayflow.xml")
-    print("Last screen:", re.findall(r'text="([^"]+)"',xml)[:18])
+    print("Fixture requests:", sorted(seen), "with session:", sorted(authenticated))
+    print("Last screen:", [item["text"] for item in screen() if item["text"]][:18])
+    print(shell("logcat","-d","-t","50","chromium:W","DayFlow:W","*:S")[-1500:])
