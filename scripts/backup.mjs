@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { pathToFileURL } from 'node:url';
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -41,7 +42,7 @@ async function run(){
     finally{await target.end();}
   }finally{await pool.end();}
 }
-if(process.argv[1] && resolve(process.argv[1])===resolve('scripts/backup.mjs'))run().catch(()=>{
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url)run().catch(()=>{
   console.error('未完成，请检查操作参数、本地数据库权限、文件完整性与版本。已有库未被替换。');
   process.exitCode=1;
 });

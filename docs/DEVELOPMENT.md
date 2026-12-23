@@ -248,3 +248,11 @@ OPPO 真机专项待验。同步开发分支，关闭旧验收进程，按 04-12
 - npm run acceptance:joint 在独立验收库使用临时登录、USB 转发和明确标注的固定示例，其余 AI 路由被拒绝。普通验收保持 AI 全禁用。完成后输入 q 清理临时服务和本次创建的 USB 映射。运行私网证书测试需要 OpenSSL 命令行，真实 App 推送不在本轮范围。
 
 本地 Node 24、隔离 PostgreSQL 19、Chromium 158 验证了生产构建、130 项 Vitest、6 项连接与示例测试、20 项浏览器回归及新增超时用例在内的 5 项专项复跑。单独执行文件备份、校验和独立建库恢复，用回环地址与临时证书启动私网服务，验证未登录 API 受保护。联合验收服务使用本机模式检查四种宽度，未接用户 USB 设备、真实模型或私网。人工签收待记录。
+
+## 10 · 发布准备与 Android USB 预览
+
+用户已确认 04-16 双标签、06 智能录入和个人秘书、07 周期、09 同步。08 人工备份恢复、真实私网与真实模型待验。保留 [06 至 09 人工记录](DayFlow-06-09-Acceptance.md)，见 [规范 1.11 Markdown](DayFlow-Design-System-1.11.md)、[规范 1.11 HTML](DayFlow-Design-System-1.11.html) 与 [预览说明](DayFlow-Android-Preview.md)。
+
+- npm run check:local 只读取本机 dayflow_v2_acceptance，在新随机 schema 的同一事务内建表、加载、以 EXCEPT ALL 双向逐行核对并回滚。临时文件夹在 finally 清理。该流程不会切换业务库、删除旧备份、自动提升权限或发起模型请求。私网只对已有本机接口执行 HTTPS 会话与匿名任务保护检查，不跟随重定向。
+- npm run acceptance:preview 复用联合验收和 USB 生命周期，启动时一起给出自检结果。npm run acceptance:joint 原行为保留。预览客户端只请求固定回环端口，禁止访问本地文件、任意外部链接和第三方 Cookie，不注入原生 JavaScript 接口。
+- android-preview/build.sh 使用 Linux、JDK、Android SDK Platform 35、Build Tools 35.0.0。验证导航规则、编译、对齐、生成一次性测试签名并检查 APK 入口及权限。签名材料仅在构建临时目录内。无发布密钥，不接入商店或部署流程。真机登录与返回手势仍需实际设备验证。

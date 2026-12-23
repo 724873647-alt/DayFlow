@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { migrations } from "./migrations.js";
@@ -59,24 +59,62 @@ export function makeBackup(pool:Pool){
   });
 }
 
+async function populateEmptySchema(client:PoolClient,data:Archive){
+  await client.query("SELECT pg_advisory_xact_lock(1145133382,1)");
+  const existing=await client.query("SELECT 1 FROM pg_class WHERE relnamespace=current_schema()::regnamespace LIMIT 1");
+  if(existing.rowCount)throw Error("恢复目标必须为空");
+  await installMigrations(client,migrations);
+  // Seed data and user triggers exist only in this newly created transaction.
+  await client.query("TRUNCATE "+tables.join(","));
+  for(const table of ["tasks","personal_projects"])await client.query("ALTER TABLE "+table+" DISABLE TRIGGER USER");
+  for(const table of names(data.version)){
+    const entry=data.tables[table];
+    const result=await client.query("INSERT INTO "+table+" OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_recordset(NULL::"+table+", $1::json)",[entry.rows]);
+    if(result.rowCount!==entry.count)throw Error("恢复记录数不符");
+  }
+  await client.query("SELECT setval(pg_get_serial_sequence('task_completion_history','id'),coalesce(max(id),1),count(*)>0) FROM task_completion_history");
+  for(const table of ["tasks","personal_projects"])await client.query("ALTER TABLE "+table+" ENABLE TRIGGER USER");
+  const inbox=await client.query("SELECT 1 FROM categories WHERE is_inbox");
+  if(inbox.rowCount!==1)throw Error("缺少收件箱");
+}
+
 export async function restoreBackup(pool:Pool,file:string){
   const data=verifyBackup(file);
-  await transaction(pool,false,async client=>{
-    await client.query("SELECT pg_advisory_xact_lock(1145133382,1)");
-    const existing=await client.query("SELECT 1 FROM pg_class WHERE relnamespace=current_schema()::regnamespace LIMIT 1");
-    if(existing.rowCount)throw Error("恢复目标必须为空");
-    await installMigrations(client,migrations);
-    // Seed data and user triggers exist only in this newly created transaction.
-    await client.query("TRUNCATE "+tables.join(","));
-    for(const table of ["tasks","personal_projects"])await client.query("ALTER TABLE "+table+" DISABLE TRIGGER USER");
+  await transaction(pool,false,client=>populateEmptySchema(client,data));
+}
+
+// Isolate all DDL and data in one uncommitted schema. No database creation or DROP.
+export async function rehearseBackup(pool:Pool,file:string){
+  const data=verifyBackup(file);
+  const schema="dayflow_check_"+randomUUID().replaceAll("-","");
+  const client=await pool.connect();
+  let discard=false;
+  try{
+    await client.query("BEGIN");
+    await client.query("SET LOCAL TIME ZONE 'UTC'");
+    await client.query("SET LOCAL lock_timeout='5s'");
+    await client.query("SET LOCAL statement_timeout='60s'");
+    await client.query("CREATE SCHEMA "+schema);
+    await client.query("SET LOCAL search_path TO "+schema+",pg_temp");
+    if((await client.query("SELECT current_schema() AS name")).rows[0].name!==schema)
+      throw Error("演练隔离失败");
+    await populateEmptySchema(client,data);
+    // Compare each row including duplicates. Deserialize into the V13 layout so a V12
+    // task with no series columns is compared with null series fields.
     for(const table of names(data.version)){
-      const entry=data.tables[table];
-      const result=await client.query("INSERT INTO "+table+" OVERRIDING SYSTEM VALUE SELECT * FROM json_populate_recordset(NULL::"+table+", $1::json)",[entry.rows]);
-      if(result.rowCount!==entry.count)throw Error("恢复记录数不符");
+      const result=await client.query(`WITH expected AS (
+        SELECT to_jsonb(r) AS value FROM json_populate_recordset(NULL::${table},$1::json) r
+      ), actual AS (SELECT to_jsonb(r) AS value FROM ${table} r)
+      SELECT 1 FROM ((TABLE expected EXCEPT ALL TABLE actual)
+       UNION ALL (TABLE actual EXCEPT ALL TABLE expected)) changes LIMIT 1`,[data.tables[table].rows]);
+      if(result.rowCount)throw Error("演练数据不一致");
     }
-    await client.query("SELECT setval(pg_get_serial_sequence('task_completion_history','id'),coalesce(max(id),1),count(*)>0) FROM task_completion_history");
-    for(const table of ["tasks","personal_projects"])await client.query("ALTER TABLE "+table+" ENABLE TRIGGER USER");
-    const inbox=await client.query("SELECT 1 FROM categories WHERE is_inbox");
-    if(inbox.rowCount!==1)throw Error("缺少收件箱");
-  });
+    const credentials=await client.query("SELECT 1 FROM auth_sessions UNION ALL SELECT 1 FROM auth_credential_state LIMIT 1");
+    if(credentials.rowCount)throw Error("演练出现登录状态");
+    return {version:data.version,tables:names(data.version).length,tasks:data.tables.tasks.count,projects:data.tables.personal_projects.count};
+  }finally{
+    try{await client.query("ROLLBACK");}
+    catch(error){discard=true;throw error;}
+    finally{client.release(discard);}
+  }
 }

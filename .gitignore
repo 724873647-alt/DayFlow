@@ -11,3 +11,8 @@ coverage
 *.pem
 *.key
 *.pfx
+
+/android-preview/out/
+*.keystore
+*.jks
+*.p12

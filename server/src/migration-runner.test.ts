@@ -1,4 +1,4 @@
-import { makeBackup, restoreBackup, verifyBackup } from "./backup.js";
+import { makeBackup, restoreBackup, verifyBackup, rehearseBackup } from "./backup.js";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Server } from "node:http";
@@ -38,6 +38,23 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
     } finally {
       await admin.end();
+    }
+  });
+
+  it("10-01 rehearses V12 and V13 with a rollback-only copy and no cross-schema writes", async()=>{
+    const list=async()=> (await pool.query("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'dayflow_check_%' ORDER BY 1")).rows;
+    const before=await list();
+    await runMigrations(pool,migrations.slice(0,12));
+    await pool.query("INSERT INTO tasks(id,title,completed,completed_at) VALUES($1,'演练任务',true,now())",[randomUUID()]);
+    for(const version of [12,13]){
+      if(version===13)await runMigrations(pool,migrations);
+      const file=await makeBackup(pool);
+      expect(await rehearseBackup(pool,file)).toEqual({version,tasks:1,projects:0,tables:version===12?19:20});
+      await expect(rehearseBackup(pool,file.replace("演练任务","修改任务"))).rejects.toThrow();
+      expect(await list()).toEqual(before);
+      expect((await pool.query("SELECT title FROM tasks")).rows).toEqual([{title:"演练任务"}]);
+      expect((await pool.query("SELECT * FROM task_completion_history")).rowCount).toBe(1);
+      expect((await pool.query("SELECT max(version) AS v FROM dayflow_schema_migrations")).rows[0].v).toBe(version);
     }
   });
 

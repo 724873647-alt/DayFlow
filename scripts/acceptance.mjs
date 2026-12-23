@@ -67,6 +67,10 @@ async function start() {
     console.log('验收库 V12 备份已核验',await saveFile(pool,'../DayFlow-Backups'));
     await runMigrations(pool,migrations);
   }
+  if(joint&&process.argv.includes('--preview')){
+    const {readiness}=await import('./readiness.mjs');
+    if(!await readiness())console.warn('部分自检未完成，保留待验记录。继续启动独立验收服务。');
+  }
   const {router} = await import('../dist-server/routes.js');
   const app = express();
   app.disable('x-powered-by');
