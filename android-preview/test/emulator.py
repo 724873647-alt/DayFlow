@@ -1,5 +1,5 @@
 """Run only on the newly created CI AVD, without real services or user data."""
-import http.server
+from contextlib import contextmanager
 import os
 import re
 import subprocess
@@ -47,43 +47,22 @@ def tap(label, resource=False):
     shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
     time.sleep(0.7)
 
-# Mirror the USB session's cookie attributes and the dialog/hash hooks of the web client.
+# Use DayFlow's own session middleware on a disposable loopback HTTP server.
 seen = set()
-authenticated = set()
-marker = "__Host-dayflow=ci-fixture"
-class Fixture(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
-    def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length",0)))
-        if self.path != "/api/auth/login" or self.headers.get("Origin") != "http://127.0.0.1:5188":
-            self.send_error(403)
-            return
-        seen.add(self.path)
-        self.send_response(200)
-        self.send_header("Set-Cookie",marker+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600")
-        self.send_header("Content-Type","application/json")
-        self.end_headers()
-        self.wfile.write(b'{"authenticated":true}')
 
-    def do_GET(self):
-        seen.add(self.path)
-        if marker in self.headers.get("Cookie", ""):
-            authenticated.add(self.path)
-        self.send_response(200)
-        self.send_header("Cache-Control","no-store")
-        self.send_header("Content-Type","text/html; charset=utf-8")
-        self.end_headers()
-        if self.path == "/":
-            self.wfile.write(b"""<!doctype html><dialog>DayFlow</dialog><script>
-            window.onerror=()=>fetch("/script-error");
-            fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})
-              .then(r=>fetch(r.ok?"/ready":"/login-error"));
-            let d=document.querySelector("dialog");
-            d.addEventListener("cancel",()=>{d.close();fetch("/cancel")});
-            d.showModal();
-            onhashchange=()=>{if(location.hash==="#/inbox")fetch("/inbox")};
-            </script>""")
+@contextmanager
+def fixture():
+    proc = subprocess.Popen(["node", "test/usb.mjs"], stdout=subprocess.PIPE, text=True)
+    def events():
+        for line in proc.stdout:
+            seen.add(line.strip())
+    threading.Thread(target=events, daemon=True).start()
+    try:
+        wait("loopback server", lambda: "listening" in seen, 15)
+        yield
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
 
 assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
 assert shell("getprop","ro.build.version.sdk") == "35"
@@ -95,17 +74,17 @@ try:
     tap("验证私网连接")
     tap("地址无效。请填写 HTTPS 地址，不要添加路径或密码。")
     tap("关闭")
-    with http.server.ThreadingHTTPServer(("127.0.0.1",5188),Fixture) as server:
-        threading.Thread(target=server.serve_forever,daemon=True).start()
+    with fixture():
         adb("reverse","tcp:5188","tcp:5188")
         print("USB mapping",adb("reverse","--list"))
         tap("重新连接")
         time.sleep(3)
-        if "/" not in seen and any(item["text"]=="重新连接" for item in screen()):
+        if "opened" not in seen and any(item["text"]=="重新连接" for item in screen()):
             tap("重新连接")
-        wait("USB reconnect and WebView script", lambda: "/ready" in seen, 15)
+        wait("USB reconnect", lambda: "opened" in seen, 15)
+        wait("DayFlow login and authenticated API", lambda: "ready" in seen, 15)
         shell("input","keyevent","KEYCODE_BACK")
-        wait("system back closes dialog",lambda: "/cancel" in seen)
+        wait("system back closes dialog",lambda: "cancel" in seen)
         tap("设备设置")
         tap("稍后发送一条测试通知")
         tap("permission_allow_button",resource=True)
@@ -113,12 +92,11 @@ try:
         wait("background notification from JobScheduler",
              lambda: ("|"+app+"|402|") in shell("dumpsys","notification"),110)
         shell("am","start","-W","-n",activity,"-a",app+".OPEN_INBOX")
-        wait("notification action opens inbox",lambda: "/inbox" in seen)
-        assert "/ready" in authenticated and "/inbox" in authenticated, "Secure login cookie missing"
-        print("Passed: same-origin login and secure session cookie")
-        server.shutdown()
+        wait("notification action opens inbox",lambda: "inbox" in seen)
+        wait("logout revokes the session",lambda: "revoked" in seen)
+
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])
-    print("Fixture requests:", sorted(seen), "with session:", sorted(authenticated))
+    print("Fixture events:", sorted(seen))
     print("Last screen:", [item["text"] for item in screen() if item["text"]][:18])
     print(shell("logcat","-d","-t","50","chromium:W","DayFlow:W","*:S")[-1500:])

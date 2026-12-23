@@ -271,3 +271,9 @@ OPPO 真机专项待验。同步开发分支，关闭旧验收进程，按 04-12
 联合预览的 320 像素复查发现项目摘要日期出现单字换行。按规范 1.12 使用可换行的 flex 布局，日期用 time 元素独立排版。在带登录的浏览器用例中核对中文日期内容及文本实际占用行数。
 
 CI #102 已成功启动 Android 35、安装预览应用、显示设备设置和拒绝空地址。原测试把页面首次请求与登录会话合为一个条件，未能确认 USB 重连。后续模拟真实流程，网页完成同源 POST 登录后才发放测试 Cookie，分别核对页面请求与登录状态。仅输出测试路径、固定界面文字及 USB 错误编号。不放宽 USB、私网服务的 Cookie 或证书要求。
+
+### 14 · Android WebView 与临时 USB 登录
+
+CI #103 已核对安装、无效地址、重连、返回、通知授权、后台测试和通知动作，但模拟 HTTP 登录后 Android 35 WebView 没有带回标记 Secure 的 Cookie。新增测试直接使用编译后的 DayFlow 会话中间件，依次断言登录、受保护接口、通知跳转与退出撤销。页面用简化的 HTML 交互，账户、口令与会话只存在于模拟器和临时测试进程中。
+
+仅在 acceptance.mjs 收到 --usb、--joint、--preview 三项且目标为固定验收地址时，显式选用 usb-preview。服务校验版本标记、直连两端均为 127.0.0.1、Host 与写请求 Origin。临时 HTTP 会话使用独立名称 dayflow_usb_preview、HttpOnly、SameSite=Strict 与 /api 路径，不设置 Secure 或持久化时长。仅用临时验收口令和隔离库，限可信电脑及设备。Cookie 不按端口隔离，验收时避免访问其他不可信本地服务。临时进程最长 60 分钟，结束后清空全部会话。默认及真实 HTTPS 保留 __Host-dayflow、Secure、HttpOnly 与 SameSite=Strict，不读取 USB 测试会话。

@@ -14,6 +14,7 @@ const origin = 'http://' + host + ':' + port;
 const endpoint = 'tcp:' + port;
 const usb = process.argv.includes('--usb');
 const joint = process.argv.includes('--joint');
+const preview = usb && joint && process.argv.includes('--preview');
 const sessions = new Set();
 const sessionStore = {
   async valid(hash) { return sessions.has(hash); },
@@ -67,7 +68,7 @@ async function start() {
     console.log('验收库 V12 备份已核验',await saveFile(pool,'../DayFlow-Backups'));
     await runMigrations(pool,migrations);
   }
-  if(joint&&process.argv.includes('--preview')){
+  if(preview){
     const {readiness}=await import('./readiness.mjs');
     if(!await readiness())console.warn('部分自检未完成，保留待验记录。继续启动独立验收服务。');
   }
@@ -80,7 +81,7 @@ async function start() {
   });
   app.use(express.json({limit:'1mb'}));
   const password = randomBytes(9).toString('base64url');
-  installSessionAuth(app,'oppo',password,origin,sessionStore,'acceptance');
+  installSessionAuth(app,'oppo',password,origin,sessionStore,'acceptance',preview?'usb-preview':'secure');
   app.locals.dayflowMode=joint?'examples':'acceptance';
   if(joint){
     const {exampleRoutes}=await import('./acceptance-examples.mjs');

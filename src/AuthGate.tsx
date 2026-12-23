@@ -6,12 +6,14 @@ import "./auth.css";
 
 export default function AuthGate(){
  const [state,setState]=useState<"loading"|"login"|"ready"|"error">(import.meta.env.PROD?"loading":"ready");
+ const [usbPreview,setUsbPreview]=useState(false);
  const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(true),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  async function check(){try{const r=await fetch("/api/auth/session",{cache:"no-store"});if(!r.ok)throw Error();const data=await r.json();
+ setUsbPreview(data.usbPreview===true);
  document.documentElement.dataset.dayflowMode=data.mode||"";
  setState(data.authenticated?"ready":"login");}catch{setState(current=>current==="ready"?current:"error");}}
  useEffect(()=>{if(!import.meta.env.PROD)return;void check();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void check();},30000);return()=>window.clearInterval(timer);},[]);
- async function login(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,remember})});const data=await r.json();if(!r.ok){setError(data.error||"登录失败");return;}setPassword("");await check();}catch{setError("连接失败，请重试");}finally{setBusy(false);}}
+ async function login(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,remember:!usbPreview&&remember})});const data=await r.json();if(!r.ok){setError(data.error||"登录失败");return;}setPassword("");await check();}catch{setError("连接失败，请重试");}finally{setBusy(false);}}
  if(state==="ready")return <App/>;
  return (
   <main className="auth-page">
@@ -38,10 +40,10 @@ export default function AuthGate(){
        <input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} />
        显示密码
       </label>
-      <label className="auth-check">
+      {usbPreview?<p>仅本次 USB 验收有效，关闭电脑验收窗口后自动失效，最长 60 分钟。</p>:<label className="auth-check">
        <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
        记住登录（最长30天）
-      </label>
+      </label>}
       {error && <p role="alert">{error}</p>}
       <Button disabled={busy} type="submit">{busy ? "正在登录…" : "登录 DayFlow"}</Button>
      </form>
