@@ -10,9 +10,16 @@ if [[ ! -w /dev/kvm ]]; then
 fi
 package='system-images;android-35;google_apis;x86_64'
 sdkmanager --install "emulator" "$package" > "$RUNNER_TEMP/dayflow-sdk.log" || { tail -12 "$RUNNER_TEMP/dayflow-sdk.log"; exit 1; }
-echo no | avdmanager create avd --name dayflow_ci --package "$package" --device pixel
+# SDK tools and the emulator can use different default AVD roots on Linux.
+export ANDROID_AVD_HOME="$RUNNER_TEMP/dayflow-avd"
+mkdir -p "$ANDROID_AVD_HOME"
+device="$ANDROID_AVD_HOME/dayflow_ci.avd"
+echo no | avdmanager create avd --name dayflow_ci --package "$package" --device pixel --path "$device"
+test -f "$device/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$device" > "$ANDROID_AVD_HOME/dayflow_ci.ini"
+emulator -list-avds | grep -Fx dayflow_ci
 adb start-server
-emulator @dayflow_ci -port 5554 -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/dayflow-emulator.log" 2>&1 &
+emulator @dayflow_ci -port 5554 -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/dayflow-emulator.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 export ANDROID_SERIAL=emulator-5554

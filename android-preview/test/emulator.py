@@ -30,7 +30,10 @@ def wait(description, read, seconds=45):
 
 def tap(label, resource=False):
     def locate():
-        xml = shell("uiautomator", "dump", "/sdcard/dayflow.xml")
+        try:
+            xml = shell("uiautomator", "dump", "/sdcard/dayflow.xml")
+        except subprocess.CalledProcessError:
+            return None
         if "dumped" not in xml.lower():
             return None
         for node in ET.fromstring(shell("cat", "/sdcard/dayflow.xml")).iter("node"):
@@ -64,7 +67,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             fetch("/ready");
             </script>""")
 
-assert shell("getprop","ro.kernel.qemu") == "1"
+assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
+assert shell("getprop","ro.build.version.sdk") == "35"
 assert "Success" in adb("install", "out/DayFlow-Android-Preview.apk")
 print("Passed: clean install")
 shell("am", "start", "-W", "-n", activity)
@@ -91,3 +95,6 @@ try:
         server.shutdown()
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])
+    print("Fixture requests:", sorted(seen))
+    xml = shell("cat","/sdcard/dayflow.xml")
+    print("Last screen:", re.findall(r'text="([^"]+)"',xml)[:18])
