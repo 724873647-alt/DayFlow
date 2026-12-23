@@ -394,7 +394,12 @@ export default function App(){
     refresh={refreshVersion} onCreateGoal={openGoal} onGoalsChanged={()=>setTodayGoalRevision(v=>v+1)}
     onPatch={patchTask} onReload={reloadTasks} onEditTask={setEditing}
     renderPlan={(id,target)=><ProjectDatePreview key={id+":"+target} id={id} target={target} onReload={reloadTasks}/>}/>}
-   {tab==="more"&&<MoreWorkspace api={API} online={online} device={device} onSecretary={()=>openSmart()}
+   {tab==="more"&&<MoreWorkspace onReminder={item=>{
+      if(item.kind==="task"){
+        const task=tasks.find(t=>t.id===item.id);
+        if(task)setEditing(task);else {setNotice("任务列表已变化，请刷新后查看。");void retrySync();}
+      }else goToGoals({kind:item.kind,id:item.id});
+    }} api={API} online={online} device={device} onSecretary={()=>openSmart()}
     onCreate={()=>setShowCreateMenu(true)} onHelp={()=>setShowHelp(true)} account={<LogoutButton/>}
     onRelated={kind=>setTab(kind==="task"?"tasks":"goals")} onSync={retrySync} syncStatus={syncStatus} syncFailed={syncFailed} refresh={refreshVersion}
     capacity={<CapacitySettings/>}

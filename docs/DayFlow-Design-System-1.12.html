@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.12 · Android 双连接与提醒预览</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>DayFlow 设计规范 1.12 · Android 双连接与提醒预览</h1><p>基线 3e04c48。保留五项主导航、两个 AI 入口和已有验收结论。以下为开发分支预览，正式发布仍待设备和服务验证。</p></header>
+<section><h2>11 手机客户端</h2>
+<p>顶部仅显示当前连接和“设备设置”。首次使用仍可通过 USB 进入独立验收库。切换服务前提醒未保存的草稿可能丢失。页面加载失败后可重试或重新选择连接，常规网络抖动不自动重载草稿。系统返回优先关弹层、退出项目详情，再返回上一页。内容避开刘海、系统导航条和软键盘。</p>
+</section>
+<section><h2>12 脱离 USB</h2>
+<p>使用已有的私网 HTTPS 服务。地址限单个来源，不包含路径、账号、口令或查询参数。检查私网地址、证书与服务模式后记住选择。不同服务的登录与网页数据按来源隔离，切换时不迁移内容。私网不可用时展示原因，不能自动降级到明文。电脑服务仍需运行。</p>
+</section>
+<section><h2>13 设备偏好</h2>
+<p>触觉反馈与手机通知默认关闭。触觉只用于原生操作。通知权限只在用户明确启用提醒或测试时申请，拒绝后仍可使用应用。可发送一条延时的本机测试通知以检查锁屏表现，测试不读取任务。允许取消测试、停用后台检查和打开系统权限设置。</p>
+</section>
+<section><h2>05 通知中心与提醒预览</h2>
+<p>更多页增加通知中心，与账户通知设置相邻。按已开启的类别显示未完成的到期或已安排任务、到期项目及当期未达标的灵活目标。查看原事项、今日忽略和撤销均可用。忽略按账户当日同步，任务进度不变。日期按通知时区计算，目标周期仍按目标自身时区计算。</p>
+<p>私网客户端经用户启用后在后台定期拉取摘要，仅在有待处理项、到达设定时间且不在安静时段时提示。默认 09:00，同一设备每个服务每天最多一次。锁屏不展示事项名称，网络、权限和系统调度可能影响送达。USB 支持通知中心及本机测试，不启用真实后台摘要。</p>
+</section>
+<section><h2>14 联合验证</h2>
+<p>分别记录自动化、模拟器与真机证据。优先核对连接、返回、权限、跨午夜、时区、并发处理、撤销、断网和去重。真实 OPPO、私网与 AI 未验内容不作通过处理。只产生测试包，不发布正式应用。</p>
+</section>
+<section><h2>交互边界与复验</h2>
+<p>通知中心与通知设置相邻，任务同时有已过计划日和截止日时，逾期说明配截止日。写入失败时保留“操作未确认”提示并重新读取列表。打开原任务时走已有编辑弹窗，打开项目直达项目详情，打开目标定位到对应卡片。有编辑弹窗时点击系统通知优先保留编辑内容。</p>
+<p>时区变更后按新的本地日期重新计算忽略状态，安静时段含开始分钟、不含结束分钟。设备测试使用单独的通知渠道，不受业务安静时段影响。停用每日摘要或切换服务将取消该摘要的待执行检查。切换回来后需主动重新开启。</p>
+<p>验收记录沿用用户已通过的五项。自动化覆盖本机 PostgreSQL、双浏览器会话、320 像素窄屏、忽略失败重试和独立时区。Android 安装、重连、返回与测试通知由带设备检查标记的 CI 单独执行，以对应运行结果为准。08 人工恢复、真实私网、真实模型与 OPPO 锁屏及省电策略仍待验证。</p>
+</section></main></body></html>

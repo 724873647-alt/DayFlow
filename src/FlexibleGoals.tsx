@@ -33,10 +33,10 @@ export function CurrentGoals({ onChanged = () => {}, ...props }: CurrentGoalsPro
 
 export function FlexibleGoals({
   api, online, date, unknown, taxonomy, tagPending, onCreateTag, onChanged,
-  todayView, refresh, onCreate, onListState, intro,
+  todayView, refresh, onCreate, onListState, intro, focusGoal,
 }: {
   api: string; online: boolean; date: string; unknown: number; taxonomy: Taxonomy; tagPending: boolean;
-  refresh: number; onCreate?: () => void;
+  refresh: number; focusGoal?:string; onCreate?: () => void;
   onListState?: (state: ListState) => void; intro?: ReactNode;
   onCreateTag: (name: string) => Promise<Tag>; onChanged: () => void; todayView?: boolean;
 }) {
@@ -53,6 +53,15 @@ export function FlexibleGoals({
   const [history, setHistory] = useState<{ id: string; rows: History[] } | null>(null);
   const [pastGoals, setPastGoals] = useState<Pick<Goal, "id" | "title">[] | null>(null);
   const base = api + "/flexible-goals";
+  const target=useRef<HTMLDivElement>(null);
+  const focused=useRef<string>();
+  useEffect(()=>{
+    if(focusGoal&&focusGoal!==focused.current&&target.current){
+      focused.current=focusGoal;
+      target.current.focus({preventScroll:true});
+      target.current.scrollIntoView({block:"center"});
+    }
+  },[goals,focusGoal]);
 
   async function read(response: Response) {
     const data = await response.json();
@@ -151,7 +160,7 @@ export function FlexibleGoals({
     <div role="status">{notice}</div>
     {loaded && !goals.length && !intro && !readError &&
       <p className="muted">{onCreate ? "暂无当期灵活目标。" : "暂无灵活目标，可在目标页新建。"}</p>}
-    {goals.map(goal => <div key={goal.id} className="flexible-card">
+    {goals.map(goal => <div key={goal.id} ref={goal.id===focusGoal?target:undefined} tabIndex={goal.id===focusGoal?-1:undefined} className="flexible-card">
       <strong>{goal.title}</strong>
       <p>{cycles[goal.cycle]} · {goal.completedCount}/{goal.targetCount} 次
         {goal.paused ? " · 已暂停" : ""} · 每次 {goal.estimatedMinutes ?? unknown} 分钟</p>

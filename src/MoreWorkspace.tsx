@@ -1,10 +1,11 @@
+import { ReminderCenter, type Reminder } from "./ReminderCenter";
 import { useEffect, useState, type ReactNode } from "react";
 import type { useDevicePreferences } from "./device-feedback";
 import "./more.css";
 
 type NotificationSettings = {
   tasks: boolean; goals: boolean; projects: boolean; quiet: boolean;
-  start: string; end: string; timeZone: string;
+  start: string; end: string; timeZone: string; remindAt?:string;
 };
 type Footprint = {
   kind: "task" | "goal" | "project"; id: string; title: string;
@@ -19,15 +20,27 @@ const appearance = {
   motion: { label: "动效", choices: { minimal: "精简", standard: "标准", enhanced: "增强" } },
 } as const;
 
-export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHelp, taxonomy, trash, capacity, account, onRelated, onSync, syncStatus, syncFailed, refresh }: {
+export function MoreWorkspace({ api, online, device, onReminder, onSecretary, onCreate, onHelp, taxonomy, trash, capacity, account, onRelated, onSync, syncStatus, syncFailed, refresh }: {
   api: string; online: boolean; device: ReturnType<typeof useDevicePreferences>;
+  onReminder: (item: Reminder) => void;
   onSecretary: () => void; onCreate: () => void; onHelp: () => void;
   taxonomy: ReactNode; trash: ReactNode; capacity: ReactNode; account: ReactNode;
   onRelated: (kind: "task" | "goal") => void;
   onSync: () => Promise<void>;
   syncStatus: string; syncFailed: boolean; refresh: number;
 }) {
-  const [open, setOpen] = useState("");
+  const [open, setOpen] = useState(location.hash==="#/inbox"?"inbox":"");
+  useEffect(()=>{
+    const show=()=>{
+      if(location.hash==="#/inbox"){
+        setOpen("inbox");
+        window.scrollTo(0,0);
+      }else setOpen(current=>current==="inbox"?"":current);
+    };
+    window.addEventListener("hashchange",show);
+    window.addEventListener("dayflow-inbox",show);
+    return ()=>{window.removeEventListener("hashchange",show);window.removeEventListener("dayflow-inbox",show);};
+  },[]);
   const [openedNotifications, setOpenedNotifications] = useState(false);
   const { preferences, change } = device;
   function section(id: string, title: string, content: ReactNode, lazy = false) {
@@ -47,8 +60,10 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
     <section className="more-group" aria-labelledby="more-personal">
       <h2 id="more-personal">个人空间</h2>
       <button className="more-entry" onClick={onSecretary}>个人秘书</button>
-      {section("growth", "成长足迹", online ? <GrowthFootprints api={api} onRelated={onRelated}/> : unavailable, true)}
+      {section("inbox", "通知中心", online?<ReminderCenter api={api} refresh={refresh} onView={onReminder}
+        onSettings={()=>{setOpenedNotifications(true);setOpen("notifications");}}/>:unavailable,true)}
       {section("notifications", "通知设置", openedNotifications && <NotificationPreferences api={api} online={online} active={open==="notifications"} refresh={refresh}/>)}
+      {section("growth", "成长足迹", online ? <GrowthFootprints api={api} onRelated={onRelated}/> : unavailable, true)}
     </section>
     <section className="more-group" aria-labelledby="more-preferences">
       <h2 id="more-preferences">偏好与整理</h2>
@@ -67,7 +82,7 @@ export function MoreWorkspace({ api, online, device, onSecretary, onCreate, onHe
           onChange={event => change("celebration", event.target.checked ? "on" : "off")}/>成就庆祝</label>
         <label className="more-check"><input type="checkbox" checked={preferences.sound === "on"}
           onChange={event => change("sound", event.target.checked ? "on" : "off")}/>操作声音</label>
-        <p className="muted">触觉反馈需要支持此功能的原生应用。</p>
+        <p className="muted">Android 预览版的触觉开关位于顶部「设备设置」。</p>
       </>)}
       {section("taxonomy", "分类与标签", online ? taxonomy : unavailable)}
       {section("capacity", "时间设置", capacity, true)}
@@ -135,7 +150,7 @@ function NotificationPreferences({ api, online, active, refresh }: {
   }
 
   return <>
-    <p className="muted">设置随账户同步。通知投递将在阶段 05 开放。</p>
+    <p className="muted">设置随账户同步。手机每日摘要需在 Android 私网模式的「设备设置」中开启。</p>
     {error && <p role="alert">{error} {!draft && <button className="text-button" onClick={() => reload(value => value + 1)}>重试</button>}</p>}
     {!online ? <p>连接数据库后可修改通知设置。</p> : !draft ? !error && <p role="status">正在读取通知设置…</p> :
       <form onChange={() => {setDirty(true);setSaved(false);}} onSubmit={event => { event.preventDefault(); void save(draft); }}>
@@ -145,12 +160,17 @@ function NotificationPreferences({ api, online, active, refresh }: {
             <input type="checkbox" checked={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.checked })}/>
             {["任务", "目标", "项目", "启用安静时段"][index]}
           </label>)}
+          <label className="more-field">摘要时间<input type="time" required value={draft.remindAt??"09:00"}
+            onChange={event=>setDraft({...draft,remindAt:event.target.value})}/></label>
+          <p className="muted">时区 {draft.timeZone}。到时有待处理项才提醒，安静时段和系统调度可能推迟送达。</p>
+          {draft.timeZone!==Intl.DateTimeFormat().resolvedOptions().timeZone&&
+            <button type="button" className="text-button" onClick={()=>{setDraft({...draft,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone});setDirty(true);setSaved(false);}}>使用本机时区</button>}
           {draft.quiet && <>
             <label className="more-field">开始时间<input required type="time" value={draft.start}
               onChange={event => setDraft({ ...draft, start: event.target.value })}/></label>
             <label className="more-field">结束时间<input required type="time" value={draft.end}
               onChange={event => setDraft({ ...draft, end: event.target.value })}/></label>
-            <p className="muted">时区 {draft.timeZone}。结束早于开始时，时段延续至次日。</p>
+            <p className="muted">结束早于开始时，时段延续至次日。</p>
             {draft.start === draft.end && <p role="alert">开始和结束时间须不同。</p>}
           </>}
           <button className="primary-button" disabled={draft.quiet && draft.start === draft.end}>{saving ? "保存中…" : "保存通知设置"}</button>

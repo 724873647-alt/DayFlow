@@ -23,12 +23,12 @@ const create = fields.extend({
   estimatedMinutes: fields.shape.estimatedMinutes.default(null), priority: fields.shape.priority.default("medium"),
 });
 const edit = fields.partial().extend({ paused: z.boolean().optional() }).strict();
-const localToday = "(statement_timestamp() AT TIME ZONE g.time_zone)::date";
-const period = (day: string) => `CASE WHEN v.effective_date=g.start_date THEN goal_period_start(${day},v.cycle)
+export const localToday = "(statement_timestamp() AT TIME ZONE g.time_zone)::date";
+export const period = (day: string) => `CASE WHEN v.effective_date=g.start_date THEN goal_period_start(${day},v.cycle)
   ELSE GREATEST(v.effective_date,goal_period_start(${day},v.cycle)) END`;
-const activeVersion = (day: string) => `JOIN LATERAL (SELECT * FROM flexible_goal_versions
+export const activeVersion = (day: string) => `JOIN LATERAL (SELECT * FROM flexible_goal_versions
   WHERE goal_id=g.id AND effective_date<=${day} ORDER BY effective_date DESC LIMIT 1) v ON true`;
-const activePeriod = (day: string) => `(v.repeat_goal OR goal_period_start(${day},v.cycle)=goal_period_start(v.effective_date,v.cycle))`;
+export const activePeriod = (day: string) => `(v.repeat_goal OR goal_period_start(${day},v.cycle)=goal_period_start(v.effective_date,v.cycle))`;
 
 goalRouter.get("/flexible-goals", async (req, res, next) => {
   try {

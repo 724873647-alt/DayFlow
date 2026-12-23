@@ -11,6 +11,7 @@ export const pages = [
 export type Page = typeof pages[number]["id"];
 
 function readPage(): Page {
+  if(location.hash==="#/inbox")return "more";
   return pages.find(page => location.hash === "#/" + page.id)?.id ?? "today";
 }
 

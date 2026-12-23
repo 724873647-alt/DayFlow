@@ -376,6 +376,44 @@ describe.skipIf(!connectionString)("PostgreSQL migrations", () => {
       expect(await history()).toEqual(before);
     });
 
+    it("05 syncs live reminders across devices without completing items or leaking names to notifications",async()=>{
+      await runMigrations(pool,migrations);
+      const path="/reminders";
+      const other=(await request("/auth/login","POST",{username:"tester",password},"")).cookie!.split(";")[0];
+      expect((await request(path,"GET",undefined,"")).status).toBe(401);
+      expect((await request(path)).data).toMatchObject({count:0,ready:false,enabled:false});
+      const settings={tasks:true,projects:true,goals:true,remindAt:"00:00",start:"22:00",end:"07:00",quiet:false,timeZone:"UTC"};
+      expect((await request("/notification-settings","PUT",{...settings,remindAt:"25:30"})).status).toBe(400);
+      expect((await request("/notification-settings","PUT",settings)).status).toBe(200);
+      const item=task({dueDate:"2001-01-01",title:"私人事项"});
+      const project=randomUUID(),goal=randomUUID();
+      expect((await request("/tasks","POST",item)).status).toBe(201);
+      expect((await request("/projects","POST",{id:project,title:"项目",goal:"",targetDate:"2001-01-01"})).status).toBe(201);
+      expect((await request("/flexible-goals","POST",{id:goal,title:"目标",cycle:"week",targetCount:1,estimatedMinutes:null})).status).toBe(201);
+      await pool.query("UPDATE tasks SET planned_date='2000-12-25' WHERE id=$1",[item.id]);
+      const first=(await request(path)).data;
+      expect(first.items[0]).toMatchObject({detail:"已逾期",date:"2001-01-01"});
+      expect(first.items.map((row:{kind:string})=>row.kind)).toEqual(["task","project","goal"]);
+      expect(first.ready).toBe(true);
+      const summary=(await request(path+"?summary=1")).data;
+      expect(summary.count).toBe(3);
+      expect(JSON.stringify(summary)).not.toContain("私人事项");
+      expect(summary.items).toBeUndefined();
+      const skip={day:first.day,kind:"task",id:item.id,dismissed:true};
+      expect((await request(path,"PUT",{...skip,day:"2000-01-01"})).status).toBe(409);
+      const changes=await Promise.all([request(path,"PUT",skip),request(path,"PUT",{...skip,kind:"goal",id:goal},other)]);
+      expect(changes.map(r=>r.status)).toEqual([200,200]);
+      await request("/notification-settings","PUT",settings);
+      expect((await request("/notification-settings")).data.settings).toEqual(settings);
+      expect((await request(path,"GET",undefined,other)).data.count).toBe(1);
+      expect((await request(path,"PUT",{...skip,dismissed:false},other)).status).toBe(200);
+      expect((await request(path)).data.count).toBe(2);
+      await pool.query("UPDATE tasks SET completed=true,completed_at=now() WHERE id=$1",[item.id]);
+      await pool.query("UPDATE personal_projects SET status='paused' WHERE id=$1",[project]);
+      await pool.query("UPDATE flexible_goals SET paused=true WHERE id=$1",[goal]);
+      expect((await request(path)).data).toMatchObject({count:0,items:[],ready:false});
+    });
+
     it("saves notification preferences for the account and rejects invalid quiet hours", async () => {
       await runMigrations(pool, migrations);
       const path = "/notification-settings";

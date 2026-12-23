@@ -860,3 +860,53 @@ test('06-07 timeout, keeping an old draft, and retrying an explicit rejection pr
   await visible(card(page,title));
   assert.equal((await pool.query('SELECT 1 FROM tasks WHERE title=$1 AND planned_date IS NULL',[title])).rowCount,1);
 });
+
+test('05/14 authenticated inbox, account dismissal, direct navigation and undo',async t=>{
+  const phone=await login(t,'more');
+  const pc=await login(t,'more',false);
+  const title='到期 '+randomUUID();
+  const id=randomUUID(),project=randomUUID(),goal=randomUUID();
+  const request=async(path,data)=>phone.evaluate(async({path,data})=>{
+    const result=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    return result.status;
+  },{path,data});
+  assert.equal(await request('tasks',{id,title,dueDate:'2020-05-01',completed:false}),201);
+  assert.equal(await request('projects',{id:project,title:'项目'+title,goal:'归档',targetDate:'2020-05-01'}),201);
+  assert.equal(await request('flexible-goals',{id:goal,title:'目标'+title,cycle:'day',targetCount:3,estimatedMinutes:null}),201);
+  await summary(phone,'通知设置');
+  for(const name of ['任务','项目','目标'])await phone.getByRole('checkbox',{name,exact:true}).check();
+  await phone.getByLabel('摘要时间').fill('08:15');
+  await button(phone,'保存通知设置').click();
+  await visible(phone.getByText('通知设置已保存。'));
+  await phone.setViewportSize({width:320,height:680});
+  await phone.goto(origin+'/#/inbox');
+  const item=(page,name)=>page.locator('.reminder-center li').filter({has:page.getByText(name,{exact:true})});
+  await visible(item(phone,title));
+  assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  let rejectOnce=true;
+  await phone.route('**/api/reminders',route=>{
+    if(route.request().method()!=='PUT'||!rejectOnce)return route.continue();
+    rejectOnce=false;
+    return route.fulfill({status:409,json:{error:'请刷新'}});
+  });
+  await button(item(phone,title),'今日忽略').click();
+  await visible(phone.getByText('操作未确认，请核对列表后重试。'));
+  await button(item(phone,title),'今日忽略').click();
+  await visible(phone.getByText(/今日已忽略/));
+  await summary(pc,'通知中心');
+  await summary(pc,'今日已忽略');
+  await button(item(pc,title),'撤销忽略').click();
+  await visible(button(item(pc,title),'今日忽略'));
+  await button(phone,'刷新通知').click();
+  await visible(button(item(phone,title),'今日忽略'));
+  assert.equal((await pool.query('SELECT completed FROM tasks WHERE id=$1',[id])).rows[0].completed,false);
+  await pc.reload();
+  await summary(pc,'通知中心');
+  await item(pc,title).locator('.reminder-link').click();
+  await visible(pc.getByRole('dialog'));
+  await pc.keyboard.press('Escape');
+  await item(phone,'项目'+title).locator('.reminder-link').click();
+  await visible(button(phone,'返回项目列表'));
+  await item(pc,'目标'+title).locator('.reminder-link').click();
+  await visible(pc.locator('.goals-panel .flexible-card:focus').filter({hasText:title}));
+});

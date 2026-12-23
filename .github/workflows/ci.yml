@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,9 +45,12 @@ jobs:
       - run: bash android-preview/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: DayFlow-USB-Preview
+          name: DayFlow-Android-Preview
           if-no-files-found: error
           retention-days: 14
           path: |
-            android-preview/out/DayFlow-USB-Preview.apk
-            android-preview/out/DayFlow-USB-Preview.apk.sha256
+            android-preview/out/DayFlow-Android-Preview.apk
+            android-preview/out/DayFlow-Android-Preview.apk.sha256
+      - name: Android 35 device checks
+        if: contains(github.event.head_commit.message, '[android-smoke]')
+        run: bash android-preview/test/boot.sh

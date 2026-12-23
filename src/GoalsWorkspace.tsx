@@ -9,8 +9,13 @@ const tabs = [
   { id: "flexible", title: "灵活目标", Icon: Target },
 ] as const;
 type GoalTab = typeof tabs[number]["id"];
-export type GoalDestination = GoalTab | "new-project";
+export type GoalDestination = GoalTab | "new-project" | {kind:"project"|"goal";id:string};
 export type ListState = "empty" | "past" | "populated" | "failed";
+
+function destinationTab(destination: GoalDestination): GoalTab {
+  return destination === "flexible" || (typeof destination === "object" && destination.kind === "goal")
+    ? "flexible" : "projects";
+}
 
 function rememberedTab() {
   const saved = readDevicePreference("goals-tab");
@@ -29,6 +34,7 @@ export function GoalsWorkspace({ destination, onArrive, refresh, onCreateGoal, o
   const [projectState, setProjectState] = useState<ListState>();
   const [goalState, setGoalState] = useState<ListState>();
   const [selected, setSelected] = useState<string | null>(null);
+  const [focusGoal,setFocusGoal]=useState<string>();
   const controls = useRef<HTMLDivElement>(null);
   const { online, api, today, taxonomy, tagPending, onCreateTag } = projects;
 
@@ -40,8 +46,9 @@ export function GoalsWorkspace({ destination, onArrive, refresh, onCreateGoal, o
   // A shortcut or a newly saved item takes precedence over the last visited list.
   useEffect(() => {
     if (!destination || !online) return;
-    choose(destination === "flexible" ? "flexible" : "projects");
-    setSelected(null);
+    choose(destinationTab(destination));
+    setSelected(typeof destination==="object"&&destination.kind==="project"?destination.id:null);
+    setFocusGoal(typeof destination==="object"&&destination.kind==="goal"?destination.id:undefined);
     window.scrollTo(0, 0);
     onArrive();
   }, [destination, online, onArrive]);
@@ -56,7 +63,7 @@ export function GoalsWorkspace({ destination, onArrive, refresh, onCreateGoal, o
     if (projectState !== "failed" && goalState !== "failed") writeDevicePreference("goals-tab", initial);
   }, [choice, destination, projectState, goalState]);
 
-  const active = destination ? (destination === "flexible" ? "flexible" : "projects") : choice;
+  const active = destination ? destinationTab(destination) : choice;
   const intro = projectState === "empty" && goalState === "empty" && <div className="goals-intro">
     <p><FolderOpen aria-hidden="true" size={19}/><span><strong>项目</strong>把装修新房拆成几个小任务。</span></p>
     <p><Target aria-hidden="true" size={19}/><span><strong>灵活目标</strong>按周期计次，例如每周运动 3 次。</span></p>
@@ -93,7 +100,7 @@ export function GoalsWorkspace({ destination, onArrive, refresh, onCreateGoal, o
         destination={destination} intro={intro}/>
     </div>
     {!selected && <div className="goals-panel" role="tabpanel" id="goals-panel-flexible" aria-labelledby="goals-tab-flexible" hidden={active !== "flexible"}>
-      {online && <CurrentGoals api={api} online={online} date={today} refresh={refresh}
+      {online && <CurrentGoals focusGoal={focusGoal} api={api} online={online} date={today} refresh={refresh}
         taxonomy={taxonomy} tagPending={tagPending} onCreateTag={onCreateTag}
         onCreate={onCreateGoal} onListState={setGoalState} onChanged={onGoalsChanged} intro={intro}/>}
     </div>}

@@ -256,3 +256,12 @@ OPPO 真机专项待验。同步开发分支，关闭旧验收进程，按 04-12
 - npm run check:local 只读取本机 dayflow_v2_acceptance，在新随机 schema 的同一事务内建表、加载、以 EXCEPT ALL 双向逐行核对并回滚。临时文件夹在 finally 清理。该流程不会切换业务库、删除旧备份、自动提升权限或发起模型请求。私网只对已有本机接口执行 HTTPS 会话与匿名任务保护检查，不跟随重定向。
 - npm run acceptance:preview 复用联合验收和 USB 生命周期，启动时一起给出自检结果。npm run acceptance:joint 原行为保留。预览客户端只请求固定回环端口，禁止访问本地文件、任意外部链接和第三方 Cookie，不注入原生 JavaScript 接口。
 - android-preview/build.sh 使用 Linux、JDK、Android SDK Platform 35、Build Tools 35.0.0。验证导航规则、编译、对齐、生成一次性测试签名并检查 APK 入口及权限。签名材料仅在构建临时目录内。无发布密钥，不接入商店或部署流程。真机登录与返回手势仍需实际设备验证。
+
+## 11 至 14 · Android 双连接与 05 提醒预览
+
+基线 3e04c48。见 [规范 1.12 Markdown](DayFlow-Design-System-1.12.md)、[规范 1.12 HTML](DayFlow-Design-System-1.12.html) 和 [联合预览指南](DayFlow-Android-Preview.md)。留存规范 1.11 的 USB 首版记录。用户之前签收的五项无需重复，设备与外部服务结果单列。
+
+- 11、12 共用 app.dayflow.preview 的第二个测试版本。保留 USB 固定来源。私网模式要求 HTTPS 和系统信任的证书，预检时验证支持的 IPv4 地址、来源格式及无重定向的 private 会话接口。WebView 按所选来源限制导航和资源访问，禁用文件访问、混合内容、第三方 Cookie，不加 JavaScript 原生接口。预检不提供 DNS 或证书固定。使用本人控制的可信私网与主机，不要在同一主机不同端口混用不可信服务，Cookie 不按端口隔离。
+- 13 通过原生设备设置申请通知授权和控制触觉。两个通知渠道独立。本机测试安排一次延时任务，私网摘要使用有网络要求的持久 JobScheduler 周期任务，不保证准点。后台只读取指定服务的现有会话 Cookie，切换连接或关闭摘要取消检查。无有效登录时不读取业务数据，不在设备偏好另存令牌或明细。
+- 05 新增 GET /api/reminders、GET /api/reminders?summary=1 与 PUT /api/reminders。沿用单一账户和 V13 notification_settings 的 JSONB，remindAt 缺省为 09:00，dismissals 只存最近一次操作日与被忽略的事项键。更新偏好时保留同一时区的忽略记录，修改时区后清除。忽略操作串行锁定偏好行，过期请求返回 409。只读事务提供一致视图。后台响应仅含日期、时间规则、开关、数量及投递条件。锁屏不提供名称。投递成功后在本机按服务和账户日期记录近期已提示的日期，不做跨手机唯一投递。卸载、清除应用数据或更换服务地址会丢失或改变去重范围。
+- 14 本地测试使用隔离 PostgreSQL、Chromium 和脚本测试。CI 另行验证 Android 入口、四项声明权限、签名和对齐。开发分支提交标题包含 [android-smoke] 时，在同一临时 GitHub 托管环境使用 Android 35 模拟器检查安装、无效地址、USB 重连、会话 Cookie、返回、权限弹窗、后台测试通知和通知入口动作。模拟页面只实现相关交互，不接真实账号。测试脚本限制为 GitHub 托管模拟器。模拟器结论以该次 CI 步骤为准。未配置正式签名、应用商店、用户数据库或真实 AI，后台投递与厂商限制待 OPPO 统一验收。

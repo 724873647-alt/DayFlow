@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the small USB-only preview with the SDK installed on the Linux runner.
+# Build the small dual-mode preview with the SDK installed on the Linux runner.
 set -euo pipefail
 cd "$(dirname "$0")"
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -10,7 +10,7 @@ test -x "$tools/aapt2" && test -f "$platform" || { echo "Install Android platfor
 scratch="$(mktemp -d)"
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch"/{gen,classes,dex,tests} out
-javac --release 8 -encoding UTF-8 -d "$scratch/tests" src/app/dayflow/preview/UsbOrigin.java test/UsbOriginTest.java
+javac --release 8 -encoding UTF-8 -d "$scratch/tests" src/app/dayflow/preview/Endpoint.java test/UsbOriginTest.java
 java -cp "$scratch/tests" app.dayflow.preview.UsbOriginTest
 "$tools/aapt2" compile --dir res -o "$scratch/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest AndroidManifest.xml --java "$scratch/gen" \
@@ -25,8 +25,8 @@ zip -j -q "$scratch/raw.apk" "$scratch/dex/classes.dex"
 export DAYFLOW_TEST_STORE_PASS="$(openssl rand -hex 24)"
 keytool -genkeypair -keystore "$scratch/test.p12" -storetype PKCS12 \
   -storepass:env DAYFLOW_TEST_STORE_PASS -keypass:env DAYFLOW_TEST_STORE_PASS \
-  -alias preview -keyalg RSA -keysize 2048 -validity 365 -dname "CN=DayFlow USB Preview" -noprompt
-file="out/DayFlow-USB-Preview.apk"
+  -alias preview -keyalg RSA -keysize 2048 -validity 365 -dname "CN=DayFlow Android Preview" -noprompt
+file="out/DayFlow-Android-Preview.apk"
 "$tools/apksigner" sign --ks "$scratch/test.p12" --ks-pass env:DAYFLOW_TEST_STORE_PASS \
   --v4-signing-enabled false --out "$file" "$scratch/aligned.apk"
 "$tools/apksigner" verify --verbose "$file"
@@ -34,6 +34,8 @@ file="out/DayFlow-USB-Preview.apk"
 "$tools/aapt" dump badging "$file" > "$scratch/manifest.txt"
 grep -F "package: name='app.dayflow.preview'" "$scratch/manifest.txt"
 grep -F "launchable-activity: name='app.dayflow.preview.MainActivity'" "$scratch/manifest.txt"
-grep -F "uses-permission: name='android.permission.INTERNET'" "$scratch/manifest.txt"
-test "$(grep -c '^uses-permission:' "$scratch/manifest.txt")" -eq 1
-(cd out && sha256sum DayFlow-USB-Preview.apk > DayFlow-USB-Preview.apk.sha256 && cat DayFlow-USB-Preview.apk.sha256)
+for permission in INTERNET ACCESS_NETWORK_STATE RECEIVE_BOOT_COMPLETED POST_NOTIFICATIONS; do
+  grep -F "uses-permission: name='android.permission.$permission'" "$scratch/manifest.txt"
+done
+test "$(grep -c '^uses-permission:' "$scratch/manifest.txt")" -eq 4
+(cd out && sha256sum DayFlow-Android-Preview.apk > DayFlow-Android-Preview.apk.sha256 && cat DayFlow-Android-Preview.apk.sha256)
