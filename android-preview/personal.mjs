@@ -11,6 +11,9 @@ const script=fileURLToPath(import.meta.url);
 const root=dirname(script);
 export const versions=JSON.parse(readFileSync(join(root,'../shared/android-versions.json'),'utf8'));
 const id='app.dayflow.personal';
+function betaRegion(release){
+  return ['cn','global'].find(region=>release.id==='app.dayflow.beta.'+region);
+}
 const alias='dayflow-personal';
 const sha=data=>createHash('sha256').update(data).digest('hex');
 const digest=file=>sha(readFileSync(file));
@@ -57,8 +60,13 @@ export function preflight(ctx){
 }
 
 export function manifest(xml,release){
-  requireThat(release.id===id && /^[0-9][A-Za-z0-9.-]{0,40}$/.test(release.name) &&
+  const region=betaRegion(release);
+  requireThat((release.id===id || region) && /^[0-9][A-Za-z0-9.-]{0,40}$/.test(release.name) &&
     Number.isInteger(release.code) && release.code>0 && release.code<=2100000000,'版本清单无效。');
+  if(region){
+    requireThat(xml.includes('package="app.dayflow.beta.REGION"') && xml.includes('android:usesCleartextTraffic="false"'),'内测清单无效。');
+    return xml.replace('app.dayflow.beta.REGION',release.id).replace('"CODE"','"'+release.code+'"').replace('"VERSION"','"'+release.name+'"');
+  }
   const preview=versions.preview;
   const source='package="'+preview.id+'" android:versionCode="'+preview.code+'" android:versionName="'+preview.name+'"';
   requireThat(xml.includes(source) && xml.includes('android:label="@string/app_name"'),'请先核对预览版清单。');
@@ -108,10 +116,10 @@ export function identity(ctx){
   requireThat(existsSync(p.key)&&existsSync(p.identity),restore);
   let info;
   try{info=JSON.parse(read(p.identity));}catch{throw Error(restore);}
-  requireThat(info?.id===id && info.keyHash===digest(p.key),restore);
+  requireThat(info?.id===ctx.release.id && info.origin===ctx.origin && info.keyHash===digest(p.key),restore);
   if(info.last!==null){
     const last=info.last;
-    requireThat(last?.id===id && [last.source,last.sha256,last.certificate].every(s=>hashPattern.test(s)),restore);
+    requireThat(last?.id===ctx.release.id && [last.source,last.sha256,last.certificate].every(s=>hashPattern.test(s)),restore);
     manifest(read(join(ctx.android,'AndroidManifest.xml')),last);
   }
   return info;
@@ -133,7 +141,7 @@ export function initialize(ctx){
       ...(test?['-storepass:env','DAYFLOW_TEMPORARY_TEST_PASSWORD']:[])],!test,test);
     // Some keytool versions exit successfully after too many invalid answers.
     requireThat(existsSync(key),'未生成密钥。请重新打开工具，设置独立长密码并确保两次输入一致。');
-    write(join(temp,'identity.json'),{id,keyHash:digest(key),last:null});
+    write(join(temp,'identity.json'),{id:ctx.release.id,origin:ctx.origin,keyHash:digest(key),last:null});
     renameSync(temp,paths(home).signing);
   });
 }
@@ -147,12 +155,12 @@ export function checkVersion(last,release,source){
 
 export function checkPackage(badging,signers,release){
   const first=badging.split(/\r?\n/)[0];
-  requireThat(first.startsWith("package: name='"+id+"' versionCode='"+release.code+"' versionName='"+release.name+"'")
+  requireThat(first.startsWith("package: name='"+release.id+"' versionCode='"+release.code+"' versionName='"+release.name+"'")
     && badging.includes("launchable-activity: name='app.dayflow.preview.MainActivity'")
     && badging.includes("sdkVersion:'28'") && badging.includes("targetSdkVersion:'35'")
     && !badging.includes('application-debuggable'),'安装包身份、入口、版本或 SDK 不符。');
   const actual=[...badging.matchAll(/^uses-permission[^:]*: name='([^']+)'/gm)].map(m=>m[1]).sort();
-  const allowed=['ACCESS_NETWORK_STATE','INTERNET','POST_NOTIFICATIONS','RECEIVE_BOOT_COMPLETED'].map(s=>'android.permission.'+s);
+  const allowed=(betaRegion(release)?['INTERNET']:['ACCESS_NETWORK_STATE','INTERNET','POST_NOTIFICATIONS','RECEIVE_BOOT_COMPLETED']).map(s=>'android.permission.'+s);
   requireThat(JSON.stringify(actual)===JSON.stringify(allowed),'安装包权限与预期不符。');
   const certs=[...signers.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})\s*$/gmi)];
   requireThat(certs.length===1,'无法确认唯一签名。');
@@ -164,7 +172,7 @@ function inspect(tools,apk,release){
   run(tools.zipalign,['-c','4',apk]);
   return checkPackage(run(tools.aapt,['dump','badging',apk]),signers,release);
 }
-function filename(release){return 'DayFlow-Personal-'+release.name+'-'+release.code+'.apk';}
+function filename(release){return 'DayFlow-'+(betaRegion(release)||'Personal')+'-'+release.name+'-'+release.code+'.apk';}
 function output(home,release){return join(paths(home).packages,String(release.code));}
 function checksum(last){return last.sha256+'  '+filename(last)+'\n';}
 
@@ -227,7 +235,7 @@ export function build(ctx){
       const certificate=inspect(tools,apk,release);
       requireThat(!info.last || info.last.certificate===certificate,'签名指纹已更换，已取消输出。');
       requireThat(inputs(ctx).source===source && identity(ctx).keyHash===info.keyHash,'构建过程中输入发生变化。');
-      const last={id,name:release.name,code:release.code,source,certificate,sha256:digest(apk)};
+      const last={id:release.id,name:release.name,code:release.code,source,certificate,sha256:digest(apk)};
       writeFileSync(apk+'.sha256',checksum(last));
       write(join(bundle,'version.json'),last);
       const next=join(work,'identity.json');

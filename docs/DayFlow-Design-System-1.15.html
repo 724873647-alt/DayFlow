@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.15 · 双区域邀请内测</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>DayFlow 设计规范 1.15 · 双区域邀请内测</h1><p>阶段 17～20，基线 65d12fd。选择方案 C，支持中国大陆与海外，分阶段开放。先服务于会使用中文的受邀用户。真实域名、云资源、发布顺序和公开注册仍待确定。个人版与内测版分开。</p></header>
+<section><h2>DF-17 独立空间</h2>
+<p>每个区域使用独立服务、域名与数据库，受邀用户从空白空间开始。任务、日历、项目、目标、分类、历史和通知偏好随账号保存。切换账号后清空旧界面，旧页面不能把草稿写入新账号。个人版历史保留在原处。不提供跨区复制。</p>
+</section>
+<section><h2>DF-18 登录与找回</h2>
+<p>在登录卡片标明「中国大陆区」或「海外区」。默认登录，提供「受邀注册」和「忘记密码」。注册使用一次性邀请码、用户名和密码，不收集手机号或邮箱。完成注册后展示一次恢复码，确认保存再去登录。忘记密码时使用恢复码，重置或修改密码后所有会话失效，生成新恢复码。普通登录失败不指明账号是否存在。</p>
+</section>
+<section><h2>DF-19 区域与同步</h2>
+<p>更多页显示当前账号、服务区、修改密码与退出。内测版不显示个人电脑的备份命令。云端默认不调用真实模型，保留原有两个 AI 入口。未发布的能力不承诺送达。实例仅接受本区配置，两个服务无自动转发。</p>
+</section>
+<section><h2>DF-20 手机独立启动</h2>
+<p>每个区域使用独立安装标识和固定 HTTPS 服务地址。受邀用户安装对应区域版本即可进入登录，不显示 USB、手填服务器或私网设置。无法连接时明确提示检查网络并提供重试。返回操作优先交给网页，保留编辑流程。个人版和预览版继续走原连接方式。</p>
+</section>
+<section><h2>验收边界</h2>
+<p>测试覆盖账户与业务隔离、错误及重复邀请码、改密、找回、会话失效、旧标签页、手机宽度和安装包配置。工程结果与真实网络、真机、正式签名、备案和上架验收分开。只有在完成域名和部署并验证后才可向外部用户发邀请。</p>
+</section></main></body></html>

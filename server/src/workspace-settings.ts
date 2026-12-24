@@ -4,7 +4,7 @@ import { activeVersion, activePeriod, period, localToday } from "./flexible-goal
 import { reminderClock } from "./reminder-clock.js";
 import { Router } from "express";
 import { z } from "zod";
-import { pool } from "./db.js";
+import { workspace } from "./workspace-pool.js";
 
 export const workspaceSettingsRouter = Router();
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
@@ -24,7 +24,7 @@ const notificationSettings = z.strictObject({
 
 workspaceSettingsRouter.get("/notification-settings", async (_req, res, next) => {
   try {
-    const { rows } = await pool.query("SELECT preferences - 'dismissals' AS preferences FROM notification_settings WHERE singleton");
+    const { rows } = await workspace().query("SELECT preferences - 'dismissals' AS preferences FROM notification_settings WHERE singleton");
     res.set("Cache-Control", "no-store").json({ settings: rows[0]?.preferences ?? null });
   } catch (error) { next(error); }
 });
@@ -32,7 +32,7 @@ workspaceSettingsRouter.get("/notification-settings", async (_req, res, next) =>
 workspaceSettingsRouter.put("/notification-settings", async (req, res, next) => {
   try {
     const settings = notificationSettings.parse(req.body);
-    await pool.query(`INSERT INTO notification_settings(singleton, preferences) VALUES(true, $1)
+    await workspace().query(`INSERT INTO notification_settings(singleton, preferences) VALUES(true, $1)
       ON CONFLICT(singleton) DO UPDATE SET preferences=EXCLUDED.preferences ||
         CASE WHEN notification_settings.preferences->>'timeZone'=EXCLUDED.preferences->>'timeZone'
           AND notification_settings.preferences ? 'dismissals'
@@ -45,7 +45,7 @@ workspaceSettingsRouter.put("/notification-settings", async (req, res, next) => 
 workspaceSettingsRouter.get("/growth-footprints", async (req, res, next) => {
   try {
     const page = z.coerce.number().int().min(0).max(1000000).default(0).parse(req.query.page);
-    const { rows } = await pool.query(`
+    const { rows } = await workspace().query(`
       WITH footprints AS (
         SELECT 'task' AS kind,h.id::text AS id,t.title,h.completed_at AS "recordedAt",
           NULL::text AS "periodStart",NULL::text AS cycle,h.actual_minutes AS "actualMinutes",

@@ -28,10 +28,13 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test scripts/acceptance-config.test.mjs android-preview/test/personal.test.mjs
+      - run: node --test scripts/acceptance-config.test.mjs android-preview/test/personal.test.mjs android-cloud/build.test.mjs
       - run: npm test
       - run: npm run build
       - run: node --test scripts/mobile-acceptance.test.mjs
+      - run: node --test scripts/cloud-acceptance.test.mjs
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2' && contains(github.event.head_commit.message, '[android-smoke]')
+        run: bash deploy/beta/check.sh
   android-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2'
     runs-on: ubuntu-24.04
@@ -75,7 +78,7 @@ jobs:
         if: contains(github.event.head_commit.message, '[android-smoke]')
         run: |
           npm ci --ignore-scripts
-          ./node_modules/.bin/tsc -p tsconfig.server.json
+          npm run build
           bash android-preview/test/boot.sh
   personal-windows:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2' && contains(github.event.head_commit.message, '[android-smoke]')
@@ -92,3 +95,4 @@ jobs:
           node-version: 22
       - run: node android-preview/personal.mjs --check
       - run: node android-preview/test/personal.mjs
+      - run: node android-cloud/hosted-test.mjs

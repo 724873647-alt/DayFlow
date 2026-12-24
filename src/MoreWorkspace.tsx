@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from "./workspace-fetch";
 import { AndroidVersion } from "./AndroidVersion";
 import { AcceptanceChecks } from "./AcceptanceChecks";
 import { ReminderCenter, type Reminder } from "./ReminderCenter";
@@ -84,7 +85,7 @@ export function MoreWorkspace({ api, online, device, onReminder, onSecretary, on
           onChange={event => change("celebration", event.target.checked ? "on" : "off")}/>成就庆祝</label>
         <label className="more-check"><input type="checkbox" checked={preferences.sound === "on"}
           onChange={event => change("sound", event.target.checked ? "on" : "off")}/>操作声音</label>
-        <p className="muted">Android 预览版的触觉开关位于顶部「设备设置」。</p>
+        {document.documentElement.dataset.dayflowMode!=="cloud"&&<p className="muted">Android 预览版的触觉开关位于顶部「设备设置」。</p>}
       </>)}
       {section("taxonomy", "分类与标签", online ? taxonomy : unavailable)}
       {section("capacity", "时间设置", capacity, true)}
@@ -245,6 +246,7 @@ function ConnectionInfo(){
     try{await navigator.clipboard.writeText(location.origin);setNote("访问地址已复制");}
     catch{setNote("可长按上方地址复制");}
   }
+  if(mode==="cloud")return <p>内测数据保存在当前区域，不与个人版或其他区域合并。</p>;
   return <div style={{overflowWrap:"anywhere"}}>
     {mode==="private"?<>
       <p>私网 HTTPS · 在能访问同一私网的设备上打开</p>

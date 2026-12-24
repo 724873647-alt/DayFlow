@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "android:personal": "node android-preview/personal.mjs",
+    "android:beta": "node android-cloud/build.mjs",
+    "cloud:start": "node dist-server/cloud.js",
+    "cloud:invite": "node dist-server/cloud.js --invite",
     "acceptance": "npm run build && node scripts/acceptance.mjs",
     "dev": "concurrently \"npm:dev:api\" \"npm:dev:web\"",
     "dev:web": "vite --host 127.0.0.1",

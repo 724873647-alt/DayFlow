@@ -45,3 +45,21 @@
   gap: var(--df-space-2);
   accent-color: var(--df-primary);
 }
+
+.cloud-card { width: min(100%, 410px); min-width: 0; overflow-wrap: anywhere; }
+.cloud-card header, .cloud-controls, .cloud-identity > div { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; }
+.cloud-card header { margin-block-end: 20px; }
+.cloud-card header span { font-size: .85rem; color: var(--df-muted); }
+.cloud-card :is(h1,h2,p) { margin: 0; }
+.cloud-card h1 { font-size: 1.4rem; letter-spacing: -.04em; }
+.cloud-card h2 { font-size: 1.25rem; }
+.cloud-card :is(form,label,.cloud-recovery) { min-width: 0; }
+.cloud-card input:not([type=checkbox]) { box-sizing: border-box; }
+.cloud-controls button { border:0; background:none; color:var(--df-accent); min-height:44px; padding: 0 2px; font:inherit; }
+.cloud-recovery { display:grid; grid-template-columns: minmax(0,1fr); gap:16px; }
+.cloud-recovery code { user-select: all; padding: 14px; background:var(--df-bg); border-radius:var(--df-radius-control); word-break:break-all; }
+.cloud-identity { border-block-start:1px solid var(--df-divider); padding-block-start:12px; overflow-wrap:anywhere; }
+@media(max-width: 420px) {
+  .auth-page:has(.cloud-card) { padding: 12px; grid-template-columns: minmax(0,1fr); }
+  .cloud-card { padding: 18px; }
+}

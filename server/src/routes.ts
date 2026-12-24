@@ -5,7 +5,7 @@ import { searchWeb } from "./web-search.js";
 import { Router } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { pool } from "./db.js";
+import { workspace } from "./workspace-pool.js";
 import { inTransaction, replaceTaskTags, replaceProjectTags, taskTaxonomyFields, TaxonomyError, taxonomyErrorHandler, taxonomyRouter } from "./task-taxonomy.js";
 import { workspaceSettingsRouter } from "./workspace-settings.js";
 export const router = Router();
@@ -16,7 +16,7 @@ const taskFields = z.object({ title:z.string().trim().min(1).max(240), dueDate:z
 const taskSchema = taskFields.extend({ id:z.string().uuid(), priority:taskFields.shape.priority.default("medium"), completed:taskFields.shape.completed.default(false), category:taskFields.shape.category.default("收件箱"), createdAt:z.string().optional() });
 const actualMinutesSchema=z.number().int().min(0).max(10080).nullable().optional();
 const taskPatch = taskFields.partial().extend({actualMinutes:actualMinutesSchema});
-router.get("/health", async (_req,res)=>{ try { await pool.query("SELECT 1"); res.json({status:"ok",database:"connected"}); } catch { res.status(503).json({status:"error",database:"unavailable"}); } });
+router.get("/health", async (_req,res)=>{ try { await workspace().query("SELECT 1"); res.json({status:"ok",database:"connected"}); } catch { res.status(503).json({status:"error",database:"unavailable"}); } });
 const categoryName = "(SELECT name FROM categories WHERE id=tasks.category_id) AS category";
 const taskColumns = `id,title,due_date AS "dueDate",priority,completed,${categoryName},category_id AS "categoryId",
  ARRAY(SELECT tag_id FROM task_tags WHERE task_id=tasks.id ORDER BY tag_id) AS "tagIds",
@@ -39,7 +39,7 @@ const completionTime = (completed: string) => `CASE WHEN (${completed}) IS NULL 
 router.get("/tasks", async (req,res,next)=>{
  try {
   const { categoryId, tagId } = z.object({ categoryId: z.string().uuid().optional(), tagId: z.string().uuid().optional() }).parse(req.query);
-  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL
+  const q=await workspace().query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NULL
     AND ($1::uuid IS NULL OR category_id=$1)
     AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM task_tags JOIN tags ON tags.id=tag_id
       WHERE task_id=tasks.id AND tag_id=$2 AND NOT tags.hidden))
@@ -49,7 +49,7 @@ router.get("/tasks", async (req,res,next)=>{
 });
 router.get("/tasks/deleted", async (_req,res,next)=>{
  try {
-  const q=await pool.query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id`);
+  const q=await workspace().query(`SELECT ${taskColumns} FROM tasks WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC,id`);
   res.json({tasks:q.rows});
  } catch(e){next(e);}
 });
@@ -98,7 +98,7 @@ router.patch("/tasks/:id", async (req,res,next)=>{
 router.delete("/tasks/:id", async (req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const q=await pool.query("UPDATE tasks SET deleted_at=clock_timestamp(),updated_at=now() WHERE id=$1 AND deleted_at IS NULL",[id]);
+  const q=await workspace().query("UPDATE tasks SET deleted_at=clock_timestamp(),updated_at=now() WHERE id=$1 AND deleted_at IS NULL",[id]);
   if(!q.rowCount)return res.status(404).json({error:"Task not found"});
   res.status(204).end();
  } catch(e){next(e);}
@@ -106,7 +106,7 @@ router.delete("/tasks/:id", async (req,res,next)=>{
 router.post("/tasks/:id/restore", async (req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const q=await pool.query(`UPDATE tasks SET deleted_at=NULL,updated_at=now()
+  const q=await workspace().query(`UPDATE tasks SET deleted_at=NULL,updated_at=now()
    WHERE id=$1 AND deleted_at IS NOT NULL AND NOT deleted_with_project RETURNING ${taskColumns}`,[id]);
   if(!q.rowCount)return res.status(404).json({error:"Deleted task not found"});
   res.json({task:q.rows[0]});
@@ -157,7 +157,7 @@ router.get("/assistant-saves/:kind/:id",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
   const kind=z.enum(["project","task"]).parse(req.params.kind);
-  const result=await pool.query(kind==="project"
+  const result=await workspace().query(kind==="project"
     ? "SELECT 1 FROM personal_projects WHERE id=$1"
     : "SELECT 1 FROM tasks WHERE id=$1",[id]);
   res.set("Cache-Control","no-store").json({saved:!!result.rowCount});
@@ -209,12 +209,12 @@ const timePreferencesSchema=z.object({
 }).refine(p=>p.wake<=p.start&&p.start<p.end&&p.end<=p.sleep&&p.start<=p.lunchStart&&p.lunchStart<=p.lunchEnd&&p.lunchEnd<=p.end,{message:"时间顺序不正确；暂仅支持同日作息"});
 const defaultPreferences={workdays:[1,2,3,4,5],wake:"07:00",sleep:"23:00",start:"09:00",end:"18:00",lunchStart:"12:00",lunchEnd:"13:30",focus:45,rest:10,buffer:20,unknown:30};
 router.get("/time-preferences",async(_req,res,next)=>{
- try{const q=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");res.json({preferences:timePreferencesSchema.parse(q.rows[0]?.preferences??defaultPreferences),configured:q.rows.length>0});}catch(e){next(e);}
+ try{const q=await workspace().query("SELECT preferences FROM time_preferences WHERE id=1");res.json({preferences:timePreferencesSchema.parse(q.rows[0]?.preferences??defaultPreferences),configured:q.rows.length>0});}catch(e){next(e);}
 });
 router.put("/time-preferences",async(req,res,next)=>{
  const parsed=timePreferencesSchema.safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:"时间偏好无效，请检查时间顺序及数值范围"});
- try{await pool.query("INSERT INTO time_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=now()",[JSON.stringify(parsed.data)]);res.json({preferences:parsed.data,configured:true});}catch(e){next(e);}
+ try{await workspace().query("INSERT INTO time_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences,updated_at=now()",[JSON.stringify(parsed.data)]);res.json({preferences:parsed.data,configured:true});}catch(e){next(e);}
 });
 
 router.post("/ai/daily-plan",async(req,res,next)=>{
@@ -225,9 +225,9 @@ router.post("/ai/daily-plan",async(req,res,next)=>{
  const now=new Date();
  const today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(date<today)return res.status(400).json({error:"不能为过去的日期生成计划，请选择今天或未来日期"});
- const prefs=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
+ const prefs=await workspace().query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(prefs.rows[0]?.preferences??defaultPreferences);
- const q=await pool.query(`SELECT id,title,${categoryName},due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE deleted_at IS NULL AND completed=false ORDER BY created_at,id`);
+ const q=await workspace().query(`SELECT id,title,${categoryName},due_date::text AS "dueDate",priority,estimated_minutes AS "estimatedMinutes" FROM tasks WHERE deleted_at IS NULL AND completed=false ORDER BY created_at,id`);
  type Candidate={id:string;title:string;category:string;dueDate:string|null;priority:"high"|"medium"|"low";estimatedMinutes:number|null};
  const rank={high:0,medium:1,low:2};
  const tasks=(q.rows as Candidate[]).sort((a,b)=>Number(!(a.dueDate&&a.dueDate<=date))-Number(!(b.dueDate&&b.dueDate<=date))||rank[a.priority]-rank[b.priority]||(a.dueDate??"9999").localeCompare(b.dueDate??"9999"));
@@ -300,7 +300,7 @@ const scheduleDate=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>Number.isFi
 const scheduleBlock=z.object({kind:z.enum(["task","rest"]),start:clock,end:clock,taskId:z.string().uuid().optional(),title:z.string().max(240),category:z.string().max(80).optional(),priority:z.enum(["high","medium","low"]).optional(),dueDate:z.string().nullable().optional(),estimatedMinutes:z.number().int().positive().optional(),status:z.enum(["pending","active","done","skipped"]).optional(),actualMinutes:z.number().int().min(0).max(10080).optional()});
 const scheduleSchema=z.object({date:scheduleDate,source:z.enum(["ai","rules"]),reason:z.string().max(500),workday:z.boolean(),available:z.number().int().min(0).max(1440),budget:z.number().int().min(0).max(1440),used:z.number().int().min(0).max(1440),configured:z.boolean(),dayStart:clock,dayEnd:clock,lunchStart:clock,lunchEnd:clock,blocks:z.array(scheduleBlock).max(1440),unscheduled:z.array(z.object({id:z.string().uuid(),title:z.string().max(240),minutes:z.number().int().positive(),reason:z.string().max(240)})).max(5000)});
 async function readDailySchedules(start: string, end: string){
- const q=await pool.query(`SELECT s.schedule, ARRAY(SELECT t.id::text FROM tasks t
+ const q=await workspace().query(`SELECT s.schedule, ARRAY(SELECT t.id::text FROM tasks t
   WHERE t.deleted_at IS NULL AND (s.schedule->'blocks' @> jsonb_build_array(jsonb_build_object('taskId',t.id))
   OR s.schedule->'unscheduled' @> jsonb_build_array(jsonb_build_object('id',t.id)))) AS active_ids
   FROM daily_schedules s WHERE s.date BETWEEN $1 AND $2 ORDER BY s.date`,[start,end]);
@@ -336,7 +336,7 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
  const s=parsed.data,now=new Date(),today=now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0");
  if(s.date<today)return res.status(400).json({error:"历史计划仅供查看"});
  try{
- const q=await pool.query("SELECT preferences FROM time_preferences WHERE id=1");
+ const q=await workspace().query("SELECT preferences FROM time_preferences WHERE id=1");
  const p=timePreferencesSchema.parse(q.rows[0]?.preferences??defaultPreferences);
  const m=(v:string)=>Number(v.slice(0,2))*60+Number(v.slice(3));
  const workday=p.workdays.includes(new Date(s.date+"T00:00:00Z").getUTCDay()||7);
@@ -351,7 +351,7 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
  if(used>budget)return res.status(400).json({error:"超过时间预算"});
  const ids=[...new Set([...blocks.filter(b=>b.kind==="task").map(b=>b.taskId!),...s.unscheduled.map(t=>t.id)])];
  const plan={...s,blocks,used,budget,available:Math.min(s.available,available),workday,dayStart:p.start,dayEnd:p.end,lunchStart:p.lunchStart,lunchEnd:p.lunchEnd};
- const client=await pool.connect();
+ const client=await workspace().connect();
  try{
   await client.query("BEGIN");
   const tasks=await client.query("SELECT id FROM tasks WHERE deleted_at IS NULL AND id=ANY($1::uuid[]) ORDER BY id FOR SHARE",[ids]);
@@ -367,8 +367,8 @@ router.put("/daily-schedules/:date",async(req,res,next)=>{
 });
 
 const capacitySchema=z.object({minutes:z.array(z.number().int().min(0).max(1440)).length(7),buffer:z.number().int().min(0).max(90),unknown:z.number().int().min(1).max(480)});
-router.get("/capacity-preferences",async(_req,res,next)=>{try{const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");res.json({preferences:capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30})});}catch(e){next(e);}});
-router.put("/capacity-preferences",async(req,res,next)=>{const p=capacitySchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:"容量设置无效"});try{await pool.query("INSERT INTO capacity_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences",[JSON.stringify(p.data)]);res.json({preferences:p.data});}catch(e){next(e);}});
+router.get("/capacity-preferences",async(_req,res,next)=>{try{const q=await workspace().query("SELECT preferences FROM capacity_preferences WHERE id=1");res.json({preferences:capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30})});}catch(e){next(e);}});
+router.put("/capacity-preferences",async(req,res,next)=>{const p=capacitySchema.safeParse(req.body);if(!p.success)return res.status(400).json({error:"容量设置无效"});try{await workspace().query("INSERT INTO capacity_preferences(id,preferences) VALUES(1,$1::jsonb) ON CONFLICT(id) DO UPDATE SET preferences=EXCLUDED.preferences",[JSON.stringify(p.data)]);res.json({preferences:p.data});}catch(e){next(e);}});
 const lightweightPatch=z.object({title:z.string().trim().min(1).max(240).optional(),dueDate:scheduleDate.nullable().optional(),plannedDate:scheduleDate.nullable().optional(),priority:z.enum(["low","medium","high"]).optional(),status:z.enum(["pending","active","done"]).optional(),estimatedMinutes:minutesSchema,actualMinutes:actualMinutesSchema,...taskTaxonomyFields});
 router.patch("/lightweight-tasks/:id",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id),p=lightweightPatch.safeParse(req.body);
@@ -464,11 +464,11 @@ router.post("/planning/capacity",async(req,res,next)=>{
  const {start,end,timeZone}=input.data,today=planningToday(timeZone);
  const span=(Date.parse(end)-Date.parse(start))/86400000;if(span<0||span>30||end<today)return res.status(400).json({error:"请选择未来或当前的最多31天"});
  try{
- const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const q=await workspace().query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
+ const rows=(await workspace().query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
- const {days}=await planningLoads(pool,p,rows,dates,today,timeZone,new Set<string>());
+ const {days}=await planningLoads(workspace(),p,rows,dates,today,timeZone,new Set<string>());
  res.json({days});
  }catch(e){next(e);}
 });
@@ -477,9 +477,9 @@ router.post("/planning/balance",async(req,res,next)=>{
  const {start,end,useAI,timeZone}=input.data,today=planningToday(timeZone);
  const span=(Date.parse(end)-Date.parse(start))/86400000;if(span<0||span>30||end<today)return res.status(400).json({error:"请选择未来或当前的最多31天"});
  try{
- const q=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const q=await workspace().query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const p=capacitySchema.parse(q.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const rows=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
+ const rows=(await workspace().query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[timeZone])).rows as BalanceTask[];
  const dates=Array.from({length:span+1},(_,i)=>new Date(Date.parse(start)+i*86400000).toISOString().slice(0,10)).filter(d=>d>=today);
  const candidates=rows.filter(t=>!t.completed&&!t.inProgress&&(!t.plannedDate||t.plannedDate<=end)&&(!t.dueDate||t.dueDate<=end||!!t.plannedDate));
  const priority={high:0,medium:1,low:2};
@@ -494,7 +494,7 @@ router.post("/planning/balance",async(req,res,next)=>{
  if(!response.ok)throw Error();const data=await response.json() as {choices?:{message?:{content?:string}}[]};const order=z.array(z.number().int().min(1).max(subset.length)).length(subset.length).parse(JSON.parse(data.choices?.[0]?.message?.content??""));if(new Set(order).size!==subset.length)throw Error();candidates.splice(0,subset.length,...order.map(i=>subset[i-1]));source="ai";reason="AI 辅助排序，程序计算日期及负荷";
  }catch{reason="AI 暂不可用，已使用免费规则";}}else reason="AI 未配置，已使用免费规则";
  }
- const {days,reservations,reserveByDate,duration}=await planningLoads(pool,p,rows,dates,today,timeZone,new Set<string>());
+ const {days,reservations,reserveByDate,duration}=await planningLoads(workspace(),p,rows,dates,today,timeZone,new Set<string>());
  const moves:{id:string;title:string;from:string|null;to:string;minutes:number;dueDate:string|null}[]=[],unplaced:{id:string;title:string;reason:string}[]=[];
  for(const t of candidates){
  const n=duration(t),old=days.find(d=>d.date===t.plannedDate);
@@ -558,7 +558,7 @@ router.post("/planning/apply",async(req,res,next)=>{
  const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});
  const today=planningToday(zone.data);
  if(!manual&&parsed.data.some(t=>t.to!==null&&t.to<today))return res.status(400).json({error:"建议日期已过，请重新生成"});
- try{const client=await pool.connect();try{await client.query("BEGIN");await lockPlanning(client);if(manual){
+ try{const client=await workspace().connect();try{await client.query("BEGIN");await lockPlanning(client);if(manual){
    const error=await validateManualMove(client,parsed.data[0],today);
    if(error){await client.query("ROLLBACK");return res.status(409).json({error});}
  }
@@ -625,7 +625,7 @@ async function projectCategory(client: PoolClient,id?:string) {
 router.get("/projects",async(req,res,next)=>{
  try {
   const view=z.enum(["active","archived","deleted"]).default("active").parse(req.query.view);
-  const q=await pool.query(`SELECT ${projectColumns},count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed,
+  const q=await workspace().query(`SELECT ${projectColumns},count(t.id)::int AS total,count(t.id) FILTER (WHERE t.completed)::int AS completed,
    COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'title',t.title,'completed',t.completed,
      'dependsOn',t.depends_on,'waitDays',t.wait_days,'completedAt',t.completed_at,
      'plannedDate',t.planned_date,'inProgress',t.in_progress) ORDER BY t.created_at,t.id)
@@ -636,7 +636,7 @@ router.get("/projects",async(req,res,next)=>{
    GROUP BY p.id ORDER BY p.created_at DESC,p.id`,[view]);
   // An empty current list can still belong to a returning user with archived or deleted projects.
   const hasPastProjects = view === "active" && !q.rowCount
-    ? (await pool.query("SELECT EXISTS (SELECT 1 FROM personal_projects) AS found")).rows[0].found
+    ? (await workspace().query("SELECT EXISTS (SELECT 1 FROM personal_projects) AS found")).rows[0].found
     : undefined;
   res.json({ projects: q.rows, hasPastProjects });
  }catch(e){next(e);}
@@ -645,9 +645,9 @@ router.get("/projects",async(req,res,next)=>{
 router.get("/projects/:id",async(req,res,next)=>{
  try {
   const id=z.string().uuid().parse(req.params.id);
-  const q=await pool.query(`SELECT ${projectColumns},p.conversation,p.sources FROM personal_projects p WHERE p.id=$1`,[id]);
+  const q=await workspace().query(`SELECT ${projectColumns},p.conversation,p.sources FROM personal_projects p WHERE p.id=$1`,[id]);
   if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
-  const t=await pool.query(`SELECT ${taskColumns},depends_on AS "dependsOn",wait_days AS "waitDays" FROM tasks WHERE project_id=$1 ORDER BY created_at,id`,[id]);
+  const t=await workspace().query(`SELECT ${taskColumns},depends_on AS "dependsOn",wait_days AS "waitDays" FROM tasks WHERE project_id=$1 ORDER BY created_at,id`,[id]);
   res.json({project:q.rows[0],tasks:t.rows.filter(task=>!task.deletedAt),deletedTasks:t.rows.filter(task=>task.deletedAt)});
  }catch(e){next(e);}
 });
@@ -781,23 +781,23 @@ router.post("/projects/:id/plan",async(req,res,next)=>{
  const id=z.string().uuid().safeParse(req.params.id);
  if(!id.success)return res.status(400).json({error:"项目编号无效"});
  try{
- const q=await pool.query('SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL',[id.data]);
+ const q=await workspace().query('SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL',[id.data]);
  if(!q.rowCount)return res.status(404).json({error:"项目不存在"});
  if(q.rows[0].status!=="active")return res.status(409).json({error:"请先恢复项目为进行中，再生成规划"});
  const target=scheduleDate.safeParse(q.rows[0].target_date);
  if(!target.success)return res.status(400).json({error:"请先设置有效的项目目标日期"});
- const t=await pool.query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[id.data]);
+ const t=await workspace().query('SELECT id,title,depends_on AS "dependsOn",wait_days AS "waitDays",due_date AS "dueDate",planned_date AS "plannedDate",completed,in_progress AS "inProgress" FROM tasks WHERE project_id=$1 AND deleted_at IS NULL',[id.data]);
  const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});const today=planningToday(zone.data);
  const schema=z.array(z.object({id:z.string().uuid(),title:z.string(),dependsOn:z.array(z.string().uuid()),waitDays:z.number().int().min(0).max(365),dueDate:scheduleDate.nullable(),plannedDate:scheduleDate.nullable(),completed:z.boolean(),inProgress:z.boolean()}));
  const rows=schema.safeParse(t.rows);if(!rows.success)return res.status(409).json({error:"项目任务日期或依赖数据无效"});
  let suggestions;
  try{suggestions=backwardPlan(rows.data,target.data,today).map(s=>({...s,...rows.data.find(t=>t.id===s.id)!})).filter(t=>!t.completed&&!t.inProgress);}catch{return res.status(409).json({error:"项目依赖无效，请检查循环或缺失任务"});}
- const preferences=await pool.query("SELECT preferences FROM capacity_preferences WHERE id=1");
+ const preferences=await workspace().query("SELECT preferences FROM capacity_preferences WHERE id=1");
  const capacity=capacitySchema.parse(preferences.rows[0]?.preferences??{minutes:[360,360,360,360,360,120,0],buffer:30,unknown:30});
- const allTasks=(await pool.query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
+ const allTasks=(await workspace().query('SELECT id,title,due_date AS "dueDate",planned_date AS "plannedDate",priority,estimated_minutes AS "estimatedMinutes",actual_minutes AS "actualMinutes",(completed_at AT TIME ZONE $1)::date::text AS "completionDate",completed,in_progress AS "inProgress" FROM tasks WHERE deleted_at IS NULL AND (completed OR project_id IS NULL OR NOT EXISTS (SELECT 1 FROM personal_projects p WHERE p.id=tasks.project_id AND p.deleted_at IS NULL AND p.status IN (\'paused\',\'completed\'))) ',[zone.data])).rows as BalanceTask[];
  const proposed=allTasks.map(t=>({...t,plannedDate:suggestions.find(s=>s.id===t.id)?.suggestedDate??t.plannedDate}));
  const dates=[...new Set(suggestions.map(s=>s.suggestedDate))].sort();
- const overloaded=dates.length?(await planningLoads(pool,capacity,proposed,dates,today,zone.data,new Set<string>())).days.filter(d=>d.load>d.budget).map(d=>d.date):[];
+ const overloaded=dates.length?(await planningLoads(workspace(),capacity,proposed,dates,today,zone.data,new Set<string>())).days.filter(d=>d.load>d.budget).map(d=>d.date):[];
  res.json({targetDate:target.data,suggestions,overloaded,previewOnly:true});
  }catch(e){next(e);}
 });
@@ -807,7 +807,7 @@ router.post("/projects/:id/plan/apply",async(req,res,next)=>{
  if(!id.success||!moves.success)return res.status(400).json({error:"调整数据无效"});
  const zone=planningZone.safeParse(req.body?.timeZone);if(!zone.success)return res.status(400).json({error:"时区无效"});const today=planningToday(zone.data);
  if(moves.data.some(m=>m.to<today))return res.status(400).json({error:"不能应用过去日期"});
- try{const c=await pool.connect();try{await c.query("BEGIN");await c.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");
+ try{const c=await workspace().connect();try{await c.query("BEGIN");await c.query("LOCK TABLE tasks, personal_projects, capacity_preferences, flexible_goals, flexible_goal_versions, flexible_goal_progress, flexible_goal_events IN SHARE ROW EXCLUSIVE MODE");
  const p=await c.query("SELECT target_date,status FROM personal_projects WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id.data]);
  if(p.rows[0]?.status!=="active"){await c.query("ROLLBACK");return res.status(409).json({error:"项目已暂停、完成或删除，请重新生成建议"});}
  const target=scheduleDate.safeParse(p.rows[0]?.target_date);
@@ -865,7 +865,7 @@ router.post("/series",async(req,res,next)=>{
 });
 router.get("/series",async(_req,res,next)=>{
   try{
-    const result=await pool.query(`SELECT s.id,s.definition,s.stopped_at AS "stoppedAt",
+    const result=await workspace().query(`SELECT s.id,s.definition,s.stopped_at AS "stoppedAt",
       count(t.id)::int AS total,count(t.id) FILTER(WHERE completed)::int AS done
       FROM task_series s LEFT JOIN tasks t ON t.series_id=s.id AND t.deleted_at IS NULL
       GROUP BY s.id ORDER BY s.created_at DESC`);

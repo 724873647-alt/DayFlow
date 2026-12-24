@@ -1,4 +1,6 @@
 {
   "preview": { "id": "app.dayflow.preview", "code": 3, "name": "2.0-preview.3" },
+  "cn": { "id": "app.dayflow.beta.cn", "code": 1, "name": "2.0-beta.1" },
+  "global": { "id": "app.dayflow.beta.global", "code": 1, "name": "2.0-beta.1" },
   "personal": { "id": "app.dayflow.personal", "code": 3, "name": "2.0.0" }
 }

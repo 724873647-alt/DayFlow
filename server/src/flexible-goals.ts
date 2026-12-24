@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { pool } from "./db.js";
+import { workspace } from "./workspace-pool.js";
 import { inTransaction, replaceGoalTags, taskTaxonomyFields, TaxonomyError } from "./task-taxonomy.js";
 
 export const goalRouter = Router();
@@ -34,7 +34,7 @@ goalRouter.get("/flexible-goals", async (req, res, next) => {
   try {
     const selected = date.optional().parse(req.query.date);
     const day = `COALESCE($1::date,${localToday})`;
-    const { rows } = await pool.query(`SELECT g.id,g.title,v.cycle,v.target_count AS "targetCount",v.repeat_goal AS repeat,
+    const { rows } = await workspace().query(`SELECT g.id,g.title,v.cycle,v.target_count AS "targetCount",v.repeat_goal AS repeat,
       g.priority,g.paused,g.category_id AS "categoryId",v.estimated_minutes AS "estimatedMinutes",
       ARRAY(SELECT tag_id FROM flexible_goal_tags WHERE goal_id=g.id ORDER BY tag_id) AS "tagIds",
       ${period(day)}::text AS "periodStart",COALESCE(p.completed_count,0) AS "completedCount",
@@ -46,7 +46,7 @@ goalRouter.get("/flexible-goals", async (req, res, next) => {
       WHERE NOT g.archived AND ${activePeriod(day)} ORDER BY g.created_at DESC,g.id`, [selected ?? null]);
     // Only the goals workspace needs this distinction. Today and calendar keep their usual query.
     const hasPastGoals = req.query.checkHistory === "true" && !rows.length
-      ? (await pool.query("SELECT EXISTS (SELECT 1 FROM flexible_goals) AS found")).rows[0].found
+      ? (await workspace().query("SELECT EXISTS (SELECT 1 FROM flexible_goals) AS found")).rows[0].found
       : undefined;
     res.json({ goals: rows.map(row => ({ ...row, completedCount: Number(row.completedCount) })), hasPastGoals });
   } catch (error) { next(error); }
@@ -55,7 +55,7 @@ goalRouter.get("/flexible-goals", async (req, res, next) => {
 goalRouter.get("/flexible-goals/:id/config", async (req, res, next) => {
   try {
     const id = uuid.parse(req.params.id);
-    const q = await pool.query(`SELECT g.id,g.title,g.priority,g.paused,g.category_id AS "categoryId",
+    const q = await workspace().query(`SELECT g.id,g.title,g.priority,g.paused,g.category_id AS "categoryId",
       v.cycle,v.target_count AS "targetCount",v.repeat_goal AS repeat,v.estimated_minutes AS "estimatedMinutes",
       ARRAY(SELECT tag_id FROM flexible_goal_tags WHERE goal_id=g.id ORDER BY tag_id) AS "tagIds"
       FROM flexible_goals g ${activeVersion("'infinity'::date")} WHERE g.id=$1 AND NOT g.archived`, [id]);
@@ -118,7 +118,7 @@ goalRouter.patch("/flexible-goals/:id", async (req, res, next) => {
 goalRouter.delete("/flexible-goals/:id", async (req, res, next) => {
   try {
     const id = uuid.parse(req.params.id);
-    const q = await pool.query("UPDATE flexible_goals SET archived=true WHERE id=$1", [id]);
+    const q = await workspace().query("UPDATE flexible_goals SET archived=true WHERE id=$1", [id]);
     if (!q.rowCount) throw new TaxonomyError(404, "目标不存在");
     res.json({ ok: true });
   } catch (error) { next(error); }
@@ -166,7 +166,7 @@ goalRouter.post("/flexible-goals/:id/progress", async (req, res, next) => {
 goalRouter.get("/flexible-goals/:id/history", async (req, res, next) => {
   try {
     const id = uuid.parse(req.params.id);
-    const { rows } = await pool.query(`SELECT p.period_start::text AS "periodStart",p.completed_count AS "completedCount",
+    const { rows } = await workspace().query(`SELECT p.period_start::text AS "periodStart",p.completed_count AS "completedCount",
       v.cycle,v.target_count AS "targetCount",v.estimated_minutes AS "estimatedMinutes"
       FROM flexible_goal_progress p LEFT JOIN flexible_goal_versions v
       ON v.goal_id=p.goal_id AND v.effective_date=p.version_date
@@ -177,7 +177,7 @@ goalRouter.get("/flexible-goals/:id/history", async (req, res, next) => {
 
 goalRouter.get("/flexible-goals/past", async (_req, res, next) => {
   try {
-    const { rows } = await pool.query(`SELECT g.id,g.title FROM flexible_goals g ${activeVersion(localToday)}
+    const { rows } = await workspace().query(`SELECT g.id,g.title FROM flexible_goals g ${activeVersion(localToday)}
       WHERE (g.archived OR NOT ${activePeriod(localToday)})
       AND EXISTS (SELECT 1 FROM flexible_goal_progress WHERE goal_id=g.id)
       ORDER BY g.created_at DESC,g.id`);

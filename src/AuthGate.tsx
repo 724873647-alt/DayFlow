@@ -1,3 +1,4 @@
+import { CloudAccountActions, CloudGate, type CloudSession } from "./CloudAccount";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import App from "./App";
@@ -6,15 +7,24 @@ import "./auth.css";
 
 export default function AuthGate(){
  const [state,setState]=useState<"loading"|"login"|"ready"|"error">(import.meta.env.PROD?"loading":"ready");
+ const [cloud,setCloud]=useState<CloudSession>();
  const [usbPreview,setUsbPreview]=useState(false);
  const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(true),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  async function check(){try{const r=await fetch("/api/auth/session",{cache:"no-store"});if(!r.ok)throw Error();const data=await r.json();
  document.documentElement.dataset.usbPreview=String(data.usbPreview===true);
  setUsbPreview(data.usbPreview===true);
  document.documentElement.dataset.dayflowMode=data.mode||"";
+ const requiredRegion=/ DayFlowBeta\/(cn|global)$/.exec(navigator.userAgent)?.[1];
+ if(requiredRegion&&(data.mode!=="cloud"||data.region!==requiredRegion))throw Error();
+ if(data.mode==="cloud"){
+   if(!["cn","global"].includes(data.region)||!!data.authenticated!==!!data.account?.id)throw Error();
+   document.documentElement.dataset.cloudAccount=data.account?.id||"";
+   setCloud(data);return;
+ }
  setState(data.authenticated?"ready":"login");}catch{setState(current=>current==="ready"?current:"error");}}
- useEffect(()=>{if(!import.meta.env.PROD)return;void check();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void check();},30000);return()=>window.clearInterval(timer);},[]);
+ useEffect(()=>{if(!import.meta.env.PROD||cloud)return;void check();const timer=window.setInterval(()=>{if(document.visibilityState==="visible")void check();},30000);return()=>window.clearInterval(timer);},[cloud]);
  async function login(e:FormEvent){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,remember:!usbPreview&&remember})});const data=await r.json();if(!r.ok){setError(data.error||"登录失败");return;}setPassword("");await check();}catch{setError("连接失败，请重试");}finally{setBusy(false);}}
+ if(cloud)return <CloudGate session={cloud}><App/></CloudGate>;
  if(state==="ready")return <App/>;
  return (
   <main className="auth-page">
@@ -53,4 +63,4 @@ export default function AuthGate(){
   </main>
  );
 }
-export function LogoutButton(){const [busy,setBusy]=useState(false),[error,setError]=useState("");if(!import.meta.env.PROD)return null;return <section className="auth-logout"><button disabled={busy} onClick={async()=>{setBusy(true);setError("");try{const r=await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error();window.location.reload();}catch{setError("退出失败，请重试");setBusy(false);}}}>退出登录</button>{error&&<p role="alert">{error}</p>}</section>;}
+export function LogoutButton(){const [busy,setBusy]=useState(false),[error,setError]=useState("");if(!import.meta.env.PROD)return null;if(document.documentElement.dataset.dayflowMode==="cloud")return <CloudAccountActions/>;return <section className="auth-logout"><button disabled={busy} onClick={async()=>{setBusy(true);setError("");try{const r=await fetch("/api/auth/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});if(!r.ok)throw Error();window.location.reload();}catch{setError("退出失败，请重试");setBusy(false);}}}>退出登录</button>{error&&<p role="alert">{error}</p>}</section>;}

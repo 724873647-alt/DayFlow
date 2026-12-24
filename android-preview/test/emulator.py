@@ -178,6 +178,34 @@ def private_test():
         assert result==0 and "cleaned" in events, "Private fixture cleanup failed"
         print("Passed: HTTPS stopped and isolated PostgreSQL schema removed")
 
+def beta_test():
+    beta="app.dayflow.beta.cn"
+    package=os.path.join(os.environ["DAYFLOW_TLS_FIXTURE"],"beta.apk")
+    assert "Success" in adb("install",package)
+    shell("am","start","-W","-n",beta+"/"+app+".MainActivity")
+    wait("regional beta shows retry while the service is offline",lambda: any(n["text"]=="重新连接" for n in screen()))
+    events=[]
+    proc=subprocess.Popen(["node","../android-cloud/emulator.mjs"],stdout=subprocess.PIPE,stdin=subprocess.PIPE,text=True)
+    def read():
+        for line in proc.stdout:
+            events.append(line.strip())
+    reader=threading.Thread(target=read,daemon=True)
+    reader.start()
+    try:
+        wait("regional HTTPS service started",lambda: "listening" in events)
+        tap("重新连接")
+        wait("beta reaches its configured regional login over HTTPS",lambda: "regional-session" in events)
+        wait("production invitation form rendered",lambda: any("受邀注册" in n["text"] for n in screen()))
+        assert not any(n["text"]=="设备设置" for n in screen())
+        tap("受邀注册")
+        wait("registration screen",lambda: any("邀请码" in n["text"] for n in screen()))
+    finally:
+        proc.stdin.close()
+        result=proc.wait(timeout=20)
+        reader.join(timeout=3)
+        assert result==0 and "cleaned" in events
+        print("Passed: isolated regional server stopped and database removed")
+
 assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
 assert shell("getprop","ro.build.version.sdk") == "35"
 assert "Success" in adb("install", "out/DayFlow-Android-Preview.apk")
@@ -210,6 +238,7 @@ try:
         wait("logout revokes the session",lambda: "revoked" in seen)
     adb("reverse","--remove","tcp:5188")
     private_test()
+    beta_test()
 
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])

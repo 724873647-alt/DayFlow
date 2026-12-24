@@ -26,6 +26,7 @@ DAYFLOW_TLS_FIXTURE="$(mktemp -d "$RUNNER_TEMP/dayflow-https-XXXXXX")"
 trap 'kill "$pid" 2>/dev/null || true; rm -rf -- "$DAYFLOW_TLS_FIXTURE"' EXIT
 bash test/private.sh
 node test/personal.mjs --emulator
+node ../android-cloud/hosted-test.mjs
 export ANDROID_SERIAL=emulator-5554
 for attempt in {1..120}; do
   if ! kill -0 "$pid"; then tail -25 "$RUNNER_TEMP/dayflow-emulator.log"; exit 1; fi

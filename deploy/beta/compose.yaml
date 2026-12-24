@@ -1,0 +1,31 @@
+name: dayflow-beta-${DAYFLOW_CLOUD_REGION:?region required}
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/beta/Dockerfile
+    environment:
+      DAYFLOW_CLOUD_REGION: ${DAYFLOW_CLOUD_REGION:?region required}
+      DAYFLOW_CLOUD_ORIGIN: https://${DAYFLOW_CLOUD_HOST:?hostname required}
+      DAYFLOW_CLOUD_DATABASE_URL: ${DAYFLOW_CLOUD_DATABASE_URL:?dedicated database required}
+      DAYFLOW_CONTAINER: "1"
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+  tls:
+    image: caddy:2-alpine
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DAYFLOW_CLOUD_HOST: ${DAYFLOW_CLOUD_HOST:?hostname required}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - configuration:/config
+    restart: unless-stopped
+volumes:
+  certificates:
+  configuration:

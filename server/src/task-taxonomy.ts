@@ -1,7 +1,7 @@
 import { Router, type ErrorRequestHandler } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { pool } from "./db.js";
+import { workspace } from "./workspace-pool.js";
 
 export const taskTaxonomyFields = {
   categoryId: z.string().uuid().optional(),
@@ -34,7 +34,7 @@ export const taxonomyErrorHandler: ErrorRequestHandler = (error, _req, res, next
 };
 
 export async function inTransaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
+  const client = await workspace().connect();
   try {
     await client.query("BEGIN");
     const result = await operation(client);
@@ -82,8 +82,8 @@ export const taxonomyRouter = Router();
 taxonomyRouter.get("/taxonomy", async (_req, res, next) => {
   try {
     const [categories, tags] = await Promise.all([
-      pool.query(`SELECT ${categoryColumns} FROM categories WHERE NOT hidden OR is_inbox ORDER BY is_inbox DESC,name,id`),
-      pool.query(`SELECT ${tagColumns} FROM tags WHERE NOT hidden ORDER BY name,id`),
+      workspace().query(`SELECT ${categoryColumns} FROM categories WHERE NOT hidden OR is_inbox ORDER BY is_inbox DESC,name,id`),
+      workspace().query(`SELECT ${tagColumns} FROM tags WHERE NOT hidden ORDER BY name,id`),
     ]);
     res.json({ categories: categories.rows, tags: tags.rows });
   } catch (error) { next(error); }
@@ -135,7 +135,7 @@ const archiveTimestamp = "CASE $3::boolean WHEN true THEN COALESCE(archived_at,n
 taxonomyRouter.post("/tags", async (req, res, next) => {
   try {
     const input = z.object({ name }).strict().parse(req.body);
-    const result = await pool.query(`INSERT INTO tags(name) VALUES($1) RETURNING ${tagColumns}`, [input.name]);
+    const result = await workspace().query(`INSERT INTO tags(name) VALUES($1) RETURNING ${tagColumns}`, [input.name]);
     res.status(201).json({ tag: result.rows[0] });
   } catch (error) { next(error); }
 });
@@ -144,7 +144,7 @@ taxonomyRouter.patch("/tags/:id", async (req, res, next) => {
   try {
     const tagId = id.parse(req.params.id);
     const input = edit.parse(req.body);
-    const result = await pool.query(
+    const result = await workspace().query(
       `UPDATE tags SET name=COALESCE($2,name), archived_at=${archiveTimestamp}
        WHERE id=$1 AND NOT hidden RETURNING ${tagColumns}`, [tagId,input.name ?? null,input.archived ?? null],
     );

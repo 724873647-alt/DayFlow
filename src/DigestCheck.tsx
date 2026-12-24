@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from "./workspace-fetch";
 import { useEffect, useState } from "react";
 
 type Digest = { enabled: boolean; count: number; ready: boolean; quiet?: boolean; remindAt?: string };
@@ -39,7 +40,7 @@ export function DigestCheck({ url, snapshot }: { url: string; snapshot: object }
     <summary>检查每日摘要</summary>
     {open && <>
       <p role="status">{message || "正在检查摘要条件…"}</p>
-      <p className="muted">{mode === "private"
+      <p className="muted">{mode === "cloud"?"内测版可检查提醒条件，暂不发送系统通知。":mode === "private"
         ? "已连接私网。请确认手机「设备设置」已开启每日摘要，并允许通知。系统可能延后投递，同一设备和服务每天最多一次。"
         : mode === "examples" || mode === "acceptance"
           ? "USB 模式不发送每日摘要。请用私网验证投递。"

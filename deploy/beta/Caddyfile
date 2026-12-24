@@ -1,0 +1,4 @@
+{$DAYFLOW_CLOUD_HOST} {
+  encode zstd gzip
+  reverse_proxy app:3001
+}

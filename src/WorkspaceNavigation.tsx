@@ -44,12 +44,16 @@ export function WorkspaceLinks({ page, navigate }: { page: Page; navigate: (page
   </nav>;
 }
 
+function preferenceKey(key:string){
+  const id=document.documentElement.dataset.cloudAccount;
+  return "dayflow."+(id?id+".":"")+key;
+}
 export function readDevicePreference(key: string) {
-  try { return localStorage.getItem("dayflow." + key); } catch { return null; }
+  try { return localStorage.getItem(preferenceKey(key)); } catch { return null; }
 }
 
 export function writeDevicePreference(key: string, value: string) {
-  try { localStorage.setItem("dayflow." + key, value); } catch { /* The current session still uses the chosen value. */ }
+  try { localStorage.setItem(preferenceKey(key), value); } catch { /* The current session still uses the chosen value. */ }
 }
 
 export function QuickCreate({ manual, smart, menu }: { manual: () => void; smart: () => void; menu: () => void }) {

@@ -1,3 +1,4 @@
+import { workspaceFetch as fetch } from "./workspace-fetch";
 import { TaskSeries } from "./TaskSeries";
 import { Assistant } from "./Assistant";
 import { changedTaskFields } from "./task-edit";

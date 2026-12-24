@@ -1,5 +1,8 @@
 # DayFlow
 
+**Android 邀请内测开发分支** · 面向中国大陆和海外两区。先看 [当前路线图](docs/ROADMAP.md)、[区域内测说明](docs/DayFlow-Regional-Beta.md) 或 [原个人版说明](docs/DayFlow-Android-Personal.md)。当前没有面向公众的正式下载地址。下方保留早期开发环境说明。
+
+
 A personal intelligent workspace, built mobile-first. DayFlow brings planning, tasks, curated information, daily reflection and an AI assistant into one calm workspace.
 
 ## Product principles
