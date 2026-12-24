@@ -60,11 +60,12 @@ it("10-03 checks a local TLS service without sending credentials and rejects an 
   const env={DAYFLOW_TLS_CERT:cert,DAYFLOW_TLS_KEY:key,DAYFLOW_PRIVATE_IP:"127.0.0.1",DAYFLOW_PRIVATE_ORIGIN:"https://127.0.0.1:5189"};
   const config=privateConfig(env);
   let protectedAPI=true;
+  let protectedSummary=true;
   const calls:string[]=[];
   const server=createServer(config.tls,(req,res)=>{
     calls.push(req.method+" "+req.url+" "+(req.headers.authorization||req.headers.cookie||"anonymous"));
     if(req.url==="/api/auth/session")res.end(JSON.stringify({mode:"private",authenticated:false}));
-    else{res.statusCode=protectedAPI?401:200;res.end();}
+    else{res.statusCode=(req.url?.includes("reminders")?protectedSummary:protectedAPI)?401:200;res.end();}
   }).listen(0,config.host);
   await once(server,"listening");
   try{
@@ -73,7 +74,10 @@ it("10-03 checks a local TLS service without sending credentials and rejects an 
    env.DAYFLOW_PRIVATE_ORIGIN="https://127.0.0.1:"+addr.port;
    await expect(checkPrivateService(env)).rejects.toThrow();
    expect(await checkPrivateService(env,config.tls.cert)).toContain("手机私网连通性未测");
-   expect(calls).toEqual(["GET /api/auth/session anonymous","GET /api/tasks anonymous"]);
+   expect(calls).toEqual(["GET /api/auth/session anonymous","GET /api/tasks anonymous","GET /api/reminders?summary=1 anonymous"]);
+   protectedSummary=false;
+   await expect(checkPrivateService(env,config.tls.cert)).rejects.toThrow("登录保护异常");
+   protectedSummary=true;
    protectedAPI=false;
    await expect(checkPrivateService(env,config.tls.cert)).rejects.toThrow("登录保护异常");
   }finally{server.closeAllConnections();server.close();}

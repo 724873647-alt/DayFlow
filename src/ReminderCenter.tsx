@@ -1,3 +1,4 @@
+import { DigestCheck } from "./DigestCheck";
 import { useEffect, useRef, useState } from "react";
 import { displayDate } from "./calendar-data";
 
@@ -58,6 +59,7 @@ export function ReminderCenter({api,refresh,onView,onSettings}:{
      {dismissed.length>0&&<details><summary>今日已忽略 · {dismissed.length}</summary><ul>{dismissed.map(render)}</ul></details>}
      <p className="muted">忽略只影响今天的提醒，在设备间同步。原事项进度保持不变。</p>
     </>:<p>还没有开启提醒类别。可在通知设置中选择任务、目标或项目。</p>)}
+   {list&&<DigestCheck url={url} snapshot={list}/>}
    <div className="workspace-actions">
     <button className="text-button" disabled={busy} onClick={()=>{setUnconfirmed(false);update(v=>v+1);}}>刷新通知</button>
     <button className="text-button" onClick={onSettings}>调整提醒</button>

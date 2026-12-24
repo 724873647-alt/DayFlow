@@ -38,6 +38,22 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 15
+    services:
+      postgres:
+        image: ${{ contains(github.event.head_commit.message, '[android-smoke]') && 'postgres:16' || '' }}
+        env:
+          POSTGRES_USER: dayflow_test
+          POSTGRES_PASSWORD: dayflow_test
+          POSTGRES_DB: dayflow_v2_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dayflow_test -d dayflow_v2_test_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DAYFLOW_TEST_DATABASE_URL: postgresql://dayflow_test:dayflow_test@127.0.0.1:5432/dayflow_v2_test_ci
     steps:
       - uses: actions/checkout@v4
         with:

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DayFlow 设计规范 1.13 · 自检报告与每日摘要</title>
+<style>
+:root{color-scheme:light dark;--accent:light-dark(#116854,#83dfbe);--ink:light-dark(#192e28,#e5f1ed);
+ --muted:light-dark(#485f58,#b4c8c0);--bg:light-dark(#f5f8f6,#101b18);--card:light-dark(#fff,#192825);--line:light-dark(#dce5e1,#3b514b)}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,sans-serif;margin:0}
+main{width:min(50rem,92%);margin:2rem auto 4rem;overflow-wrap:anywhere}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(1.5rem,5vw,2rem)}h2{font-size:1.13rem}h3{font-size:1.06rem}
+p{margin-top:.5rem}header>p,small,details p{color:var(--muted)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+article,section{padding:1rem clamp(.8rem,3vw,1.4rem);background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-top:.85rem}
+strong,span,.expected,output{color:var(--accent)}span{margin-right:.45rem;font-variant-numeric:tabular-nums}
+.expected{border-inline-start:3px solid var(--accent);padding-inline-start:.6rem}
+header strong{letter-spacing:.07em;font-size:.86rem}
+</style>
+</head>
+<body>
+<main>
+<header><h1>DayFlow 设计规范 1.13 · 自检报告与每日摘要</h1><p>基线 b272671。2026 年 12 月 24 日用户确认 OPPO 的安装与返回、设备通知、通知中心三项通过。实际安装包哈希未单独核对。私网与摘要、自检两项未测。真实 AI 与用户本机的独立备份还原仍未人工确认。</p></header>
+<section><h2>DF-15-01 让自检结果留在页面上</h2>
+<p>用户反馈不清楚如何检查，启动信息也容易错过。使用原有 USB 预览命令，电脑启动时自动演练一次。在「更多 → 数据与同步」显示检查时间和三项结果。区分验收库备份还原、电脑端私网检查与真实模型状态。每项给出短句解释，未配置项目保留未测。登录后才显示本次报告，刷新只读取已有结果，关闭服务后失效。</p>
+<p>「复制自检结果」只复制固定文字、检查时间和状态。排除账号、地址、证书路径、口令、模型密钥、业务数据和原始错误。不能自动复制时可直接选中。保留 PowerShell 命令，电脑也可双击项目根目录的 DayFlow-Check.cmd 独立检查。</p>
+</section>
+<section><h2>DF-15-02 解释摘要为何还没送达</h2>
+<p>在「更多 → 通知中心」添加折叠的「检查每日摘要」。展开时只读取摘要条件，不发通知、不创建任务、不改偏好，也不消耗当天提醒次数。分别说明类别未开启、没有待提醒项、安静时段、还未到时间、符合服务端条件和连接异常。可手动重新检查。</p>
+<p>USB 使用者可检查规则，真实投递需私网。私网登录后给出设备开关、联网和去重的核对说明。服务端条件满足不代表手机已经送达，不能从网页推断 Android 权限状态。</p>
+</section>
+<section><h2>DF-15-03 补足自动验证</h2>
+<p>沿用已安装预览应用及两个 AI 入口。用隔离库和测试账号验证登录保护、报告内容与双端交互。私网链路使用独立模拟器和临时证书，验证登录、安静时段、摘要投递和去重。测试证书不得进入下载包或用户设备。模拟器证据与 OPPO 真机验收分开归档。</p>
+</section>
+<section><h2>范围边界</h2>
+<p>不改用户电脑网络、证书、数据库或真实 AI 配置。无新增数据库迁移。保留原设计档案，正式签名、稳定升级与发布决策另行安排。</p>
+</section>
+<section><h2>320 像素复查</h2>
+<p>摘要检查区保留一条状态、一条连接说明和一个「重新检查」按钮。缩短未开启类别和检查次数的说明，减少窄屏单字折行。自检结果用文字区分「通过」「未测」「未完成」，通过项以主题强调色辅助辨认。网络与登录失效时不显示成功状态。</p>
+</section></main></body></html>

@@ -21,7 +21,10 @@ emulator -list-avds | grep -Fx dayflow_ci
 adb start-server
 emulator @dayflow_ci -port 5554 -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader -camera-back none -camera-front none > "$RUNNER_TEMP/dayflow-emulator.log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true' EXIT
+export DAYFLOW_TLS_FIXTURE
+DAYFLOW_TLS_FIXTURE="$(mktemp -d "$RUNNER_TEMP/dayflow-https-XXXXXX")"
+trap 'kill "$pid" 2>/dev/null || true; rm -rf -- "$DAYFLOW_TLS_FIXTURE"' EXIT
+bash test/private.sh
 export ANDROID_SERIAL=emulator-5554
 for attempt in {1..120}; do
   if ! kill -0 "$pid"; then tail -25 "$RUNNER_TEMP/dayflow-emulator.log"; exit 1; fi

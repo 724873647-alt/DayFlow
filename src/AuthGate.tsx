@@ -9,6 +9,7 @@ export default function AuthGate(){
  const [usbPreview,setUsbPreview]=useState(false);
  const [username,setUsername]=useState(""),[password,setPassword]=useState(""),[remember,setRemember]=useState(true),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  async function check(){try{const r=await fetch("/api/auth/session",{cache:"no-store"});if(!r.ok)throw Error();const data=await r.json();
+ document.documentElement.dataset.usbPreview=String(data.usbPreview===true);
  setUsbPreview(data.usbPreview===true);
  document.documentElement.dataset.dayflowMode=data.mode||"";
  setState(data.authenticated?"ready":"login");}catch{setState(current=>current==="ready"?current:"error");}}

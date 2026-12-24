@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url';
 import { acceptanceUrl } from './acceptance-config.mjs';
 import { saveFile } from './backup.mjs';
 import { rehearseBackup } from '../dist-server/backup.js';
-import { modelReadiness, checkPrivateService } from '../dist-server/readiness.js';
+import { inspectPrivateService, modelConfigured } from '../dist-server/readiness.js';
+import messages from '../shared/check-messages.json' with { type: 'json' };
 
 async function exercise(pool){
   const db=(await pool.query('SELECT current_database() AS name')).rows[0];
@@ -22,28 +23,39 @@ async function exercise(pool){
   }
 }
 
-export async function readiness(env=process.env){
-  let ok=true;
-  let pool;
+// Keep only fixed result codes. Exceptions, DB rows, addresses and configuration values
+// must never be serialized into the USB report or copied into a support message.
+export async function collectChecks(env=process.env){
+  let backup, https, pool;
   try{
     pool=new Pool({connectionString:acceptanceUrl(env),connectionTimeoutMillis:5000,max:1});
     const result=await exercise(pool);
-    console.log('08 通过 · 验收库 V'+result.version+'，临时文件核验、还原和 '+result.tables+' 张表比对通过。临时副本已清理。');
+    backup=result.version===13?'v13':'v12';
   }catch(error){
-    ok=false;
-    const hint=error.code==='42501'?'当前验收库账号没有所需的读表或新建隔离区权限。':
-      ['ENOTEMPTY','EPERM','EBUSY'].includes(error.code)?'临时目录未清空，请检查系统临时目录中的 dayflow-check- 文件夹。':
-      '请检查本机 PostgreSQL、独立验收库版本和临时目录权限。';
-    console.error('08 未完成 · '+hint);
+    backup=error.code==='42501'?'permission':
+      ['ENOTEMPTY','EPERM','EBUSY'].includes(error.code)?'cleanup':'failed';
   }finally{await pool?.end();}
-  try{console.log('09 HTTPS · '+await checkPrivateService(env));}
-  catch{
-    ok=false;
-    console.error('09 HTTPS 未通过 · 请检查私网服务是否已启动、本机地址和证书信任。');
+  try{ https=await inspectPrivateService(env); }
+  catch(error){
+    if(['ECONNREFUSED','ETIMEDOUT','ABORT_ERR','EHOSTUNREACH','ENETUNREACH','ADDRESS_INACTIVE'].includes(error.code))
+      https='offline';
+    else if(/CERT|TLS|SELF_SIGNED|VERIFY_LEAF|ISSUER/.test(error.code||''))https='certificate';
+    else https='failed';
   }
-  console.log('06 真实 AI · '+modelReadiness(env));
-  return ok;
+  return {checkedAt:new Date().toISOString(),backup,https,model:modelConfigured(env)?'configured':'missing'};
 }
+
+export function printChecks(report){
+  console.log('DayFlow 自检 · '+new Date(report.checkedAt).toLocaleString('zh-CN'));
+  for(const key of ['backup','https','model']){
+    const {title,results}=messages[key];
+    const [state,hint]=results[report[key]];
+    console.log(title+' · '+state+'  '+hint);
+  }
+  console.log('以上只检查电脑环境，手机私网与每日摘要送达仍需单独验证。');
+  return ['v12','v13'].includes(report.backup)&&['local','missing'].includes(report.https);
+}
+
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
-  if(!await readiness())process.exitCode=1;
+  if(!printChecks(await collectChecks()))process.exitCode=1;
 }

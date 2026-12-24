@@ -68,9 +68,11 @@ async function start() {
     console.log('验收库 V12 备份已核验',await saveFile(pool,'../DayFlow-Backups'));
     await runMigrations(pool,migrations);
   }
+  let checks;
   if(preview){
-    const {readiness}=await import('./readiness.mjs');
-    if(!await readiness())console.warn('部分自检未完成，保留待验记录。继续启动独立验收服务。');
+    const {collectChecks,printChecks}=await import('./readiness.mjs');
+    checks=await collectChecks();
+    if(!printChecks(checks))console.warn('部分自检未完成，保留待验记录。继续启动独立验收服务。');
   }
   const {router} = await import('../dist-server/routes.js');
   const app = express();
@@ -83,6 +85,8 @@ async function start() {
   const password = randomBytes(9).toString('base64url');
   installSessionAuth(app,'oppo',password,origin,sessionStore,'acceptance',preview?'usb-preview':'secure');
   app.locals.dayflowMode=joint?'examples':'acceptance';
+  // This read-only snapshot is installed after the session guard, in USB preview only.
+  if(preview)app.get('/api/preview/checks',(_req,res)=>res.set('Cache-Control','no-store').json(checks));
   if(joint){
     const {exampleRoutes}=await import('./acceptance-examples.mjs');
     exampleRoutes(app);

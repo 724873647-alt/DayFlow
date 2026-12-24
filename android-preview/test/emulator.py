@@ -41,7 +41,7 @@ def tap(label, resource=False):
         except subprocess.CalledProcessError:
             return None
         for attrs in nodes:
-            if (attrs["resource-id"].endswith("/" + label) if resource else attrs["text"] == label):
+            if (attrs["resource-id"].endswith("/" + label) if resource else label in (attrs["text"],attrs["content-desc"])):
                 return re.findall(r"\d+", attrs["bounds"])
     x1, y1, x2, y2 = map(int, wait("found " + label, locate))
     shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
@@ -63,6 +63,76 @@ def fixture():
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+def private_address():
+    tap("设备设置")
+    tap("私网 HTTPS 地址")
+    shell("input","text","https://10.0.2.2:5189")
+    if "mInputShown=true" in shell("dumpsys","input_method"):
+        shell("input","keyevent","KEYCODE_BACK")
+    tap("验证私网连接")
+
+def digest_active():
+    return ("|"+app+"|401|") in shell("cmd","notification","list")
+
+def private_test():
+    events = []
+    proc = subprocess.Popen(["node","test/private.mjs"], stdout=subprocess.PIPE,
+                            stdin=subprocess.PIPE, text=True)
+    def read():
+        for line in proc.stdout:
+            events.append(line.strip())
+    threading.Thread(target=read,daemon=True).start()
+
+    def check(label):
+        count=events.count(label)
+        result=shell("cmd","jobscheduler","run","-f",app,"401")
+        if "error" in result.lower():
+            raise AssertionError(result)
+        wait("authenticated digest query: "+label,lambda: events.count(label)>count,30)
+        time.sleep(3)
+
+    try:
+        wait("private HTTPS fixture",lambda: "listening" in events,25)
+        private_address()
+        tap("验证未通过。请检查同一私网、地址、证书信任和服务是否运行。")
+        print("Passed: original APK rejects the untrusted test CA")
+
+        # Both packages and the CA are confined to this fresh CI emulator.
+        test_apk=os.path.join(os.environ["DAYFLOW_TLS_FIXTURE"],"app","out","DayFlow-Android-Preview.apk")
+        assert "Success" in adb("uninstall",app)
+        assert "Success" in adb("install",test_apk)
+        shell("am","start","-W","-n",activity)
+        private_address()
+        tap("切换")
+        wait("trusted private login and protected API",lambda: "connected" in events)
+        tap("设备设置")
+        tap("开启每日摘要")
+        tap("permission_allow_button",resource=True)
+        shell("input","keyevent","KEYCODE_HOME")
+        time.sleep(2)
+        check("quiet")
+        assert not digest_active(), "quiet hours should suppress notifications"
+        print("Passed: quiet hours suppress the daily notification")
+        proc.stdin.write("enable\n")
+        proc.stdin.flush()
+        wait("quiet hours ended",lambda: "enabled" in events)
+        check("eligible")
+        wait("background daily notification posted",digest_active)
+        shell("cmd","statusbar","expand-notifications")
+        tap("DayFlow · 每日摘要")
+        wait("notification opens private inbox",lambda: "opened" in events)
+        wait("notification consumed",lambda: not digest_active())
+        shell("input","keyevent","KEYCODE_HOME")
+        check("eligible")
+        assert not digest_active(), "a second job must not notify for the same date"
+        print("Passed: repeat digest check did not post a duplicate")
+    finally:
+        print("Private fixture events:", events)
+        if proc.poll() is None:
+            proc.stdin.write("stop\n")
+            proc.stdin.flush()
+            proc.wait(timeout=15)
 
 assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
 assert shell("getprop","ro.build.version.sdk") == "35"
@@ -94,6 +164,8 @@ try:
         shell("am","start","-W","-n",activity,"-a",app+".OPEN_INBOX")
         wait("notification action opens inbox",lambda: "inbox" in seen)
         wait("logout revokes the session",lambda: "revoked" in seen)
+    adb("reverse","--remove","tcp:5188")
+    private_test()
 
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])

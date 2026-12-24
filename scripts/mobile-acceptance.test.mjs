@@ -917,3 +917,82 @@ test('05/14 authenticated inbox, account dismissal, direct navigation and undo',
   await item(pc,'目标'+title).locator('.reminder-link').click();
   await visible(pc.locator('.goals-panel .flexible-card:focus').filter({hasText:title}));
 });
+
+test('15 USB report is opt-in, read only and only copies known fields',async t=>{
+  const page=await login(t,'more');
+  let reads=0;
+  await page.route('**/api/preview/checks',route=>{
+    assert.equal(route.request().method(),'GET');
+    reads++;
+    const report={checkedAt:'2026-12-24T08:30:00Z',backup:'v13',https:'missing',model:'configured',
+      internal:'not-for-clipboard'};
+    return route.fulfill({json:reads===1?{...report,backup:'not-for-clipboard'}:report});
+  });
+  await summary(page,'数据与同步');
+  assert.equal(await page.locator('.acceptance-checks').count(),0);
+  assert.equal(reads,0);
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{authenticated:true,mode:'examples',usbPreview:true}}));
+  await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text;}}}));
+  await page.reload();
+  await summary(page,'数据与同步');
+  await visible(button(page,'重新读取'));
+  await button(page,'重新读取').click();
+  const report=page.locator('.acceptance-checks');
+  await visible(report.getByText('V13 的 20 张业务表',{exact:false}));
+  assert.equal(await report.getByText("未测",{exact:true}).count(),2);
+  for(const [width,scheme] of [[320,'dark'],[390,'light'],[768,'dark'],[1440,'light']]){
+    await page.setViewportSize({width,height:780});
+    await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  await button(report,'复制自检结果').click();
+  await visible(report.getByText('自检结果已复制。'));
+  const copied=await page.evaluate(()=>window.copied);
+  assert.match(copied,/20 张业务表/);
+  assert.doesNotMatch(copied,/not-for-clipboard|127\.0\.0\.1|https?:|@/);
+  assert.equal(reads,2);
+});
+
+test('15 digest check explains delivery without sending or changing business data',async t=>{
+  const page=await login(t,'more');
+  const results=[{enabled:false,count:0,ready:false},{enabled:true,count:1,ready:false,quiet:true},
+    {enabled:true,count:1,ready:false,quiet:false,remindAt:'16:05'}, {enabled:true,count:1,ready:true}];
+  let reads=0;
+  const writes=[];
+  await page.route('**/api/reminders?summary=1',route=>{
+    const i=reads++;
+    return i===0 ? route.fulfill({status:503,json:{}}):route.fulfill({json:results[Math.min(i-1,3)]});
+  });
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{authenticated:true,mode:'examples',usbPreview:true}}));
+  await page.reload();
+  page.on('request',req=>{if(req.method()!=='GET')writes.push(req.method());});
+  await summary(page,'通知中心');
+  await summary(page,'检查每日摘要');
+  const check=page.locator('.digest-check');
+  await visible(check.getByText('暂时无法检查',{exact:false}));
+  await visible(check.getByText('USB 模式不发送每日摘要',{exact:false}));
+  for(const message of ['还没有开启提醒类别','当前是安静时段','还没到摘要时间 16:05','服务端条件已满足']){
+    await button(check,'重新检查').click();
+    await visible(check.getByText(message,{exact:false}));
+  }
+  assert.deepEqual(writes,[]);
+  await page.route('**/api/auth/session',route=>route.fulfill({json:{authenticated:true,mode:'private'}}));
+  await page.reload();
+  await summary(page,'通知中心');
+  await summary(page,'检查每日摘要');
+  await visible(check.getByText('已连接私网。',{exact:false}));
+  await visible(check.getByText('服务端条件已满足。',{exact:false}));
+  assert.deepEqual(writes,[]);
+});
+
+test('15 check results redact configuration and distinguish skipped external services',async()=>{
+  const {collectChecks}=await import('./readiness.mjs');
+  const env={DATABASE_URL:'postgres://do-not-copy.invalid/private',AI_MODEL:'test-only',AI_API_KEY:'never-shared'};
+  const report=await collectChecks(env);
+  assert.deepEqual(report,{checkedAt:report.checkedAt,backup:'failed',https:'missing',model:'configured'});
+  assert.ok(Number.isFinite(Date.parse(report.checkedAt)));
+  const badCert=await collectChecks({...env,DAYFLOW_PRIVATE_IP:'127.0.0.1',DAYFLOW_PRIVATE_ORIGIN:'http://127.0.0.1',
+    DAYFLOW_TLS_CERT:'not-a-certificate',DAYFLOW_TLS_KEY:'not-a-key'});
+  assert.equal(badCert.https,'certificate');
+  assert.doesNotMatch(JSON.stringify(badCert),/private|test-only|never-shared|do-not-copy|not-a-/);
+});

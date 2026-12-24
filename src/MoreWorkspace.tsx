@@ -1,3 +1,4 @@
+import { AcceptanceChecks } from "./AcceptanceChecks";
 import { ReminderCenter, type Reminder } from "./ReminderCenter";
 import { useEffect, useState, type ReactNode } from "react";
 import type { useDevicePreferences } from "./device-feedback";
@@ -94,6 +95,7 @@ export function MoreWorkspace({ api, online, device, onReminder, onSecretary, on
           {online && !syncFailed ? "任务服务已连接" : "任务列表尚未同步"}</p>
         <button className="text-button" onClick={() => void onSync()}>刷新连接</button>
         {syncStatus && <p role="status">{syncStatus}</p>}
+        {open==="sync"&&document.documentElement.dataset.usbPreview==="true"&&<AcceptanceChecks api={api}/>}
         <ConnectionInfo/>
         {account}
       </>)}

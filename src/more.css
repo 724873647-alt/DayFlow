@@ -58,3 +58,20 @@
 .reminder-center small {display:flex;flex-wrap:wrap;column-gap:8px;color:var(--df-muted);line-height:1.55}
 .reminder-center summary {cursor:pointer;padding:12px 0;min-height:44px}
 .reminder-center .workspace-actions {display:flex;gap:12px;flex-wrap:wrap}
+
+.acceptance-checks {
+  user-select: text;
+  margin: 8px 0 16px;
+  padding: 14px 0 6px;
+  border-block: 1px solid var(--df-divider);
+}
+.acceptance-checks h3 { font-size: 1rem; margin: 0 0 4px; }
+.acceptance-checks dl { margin: 14px 0; }
+.acceptance-checks dt { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.acceptance-checks dt strong { font-size: .875rem; }
+.acceptance-checks dt strong[data-passed=true] { color: var(--df-accent); }
+.acceptance-checks dd { margin: 4px 0 12px; font-size: .875rem; line-height: 1.55; }
+.acceptance-checks :is(small, dd) { color: var(--df-muted); }
+.digest-check { border-block: 1px solid var(--df-divider); margin-block: 8px; }
+.digest-check summary { min-height: var(--df-touch-target); color: var(--df-accent); }
+.digest-check small { margin-bottom: 12px; }
