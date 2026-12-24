@@ -77,16 +77,22 @@ try{
   await once(server,'listening');
   console.log('listening');
   for await(const line of createInterface({input:process.stdin})){
-    if(line==='stop')break;
     if(line==='enable'){
       await pool.query('UPDATE notification_settings SET preferences=$1 WHERE singleton',[{...settings,quiet:false}]);
       console.log('enabled');
     }
   }
 }finally{
-  server.closeAllConnections();
-  server.close();
+  if(server.listening){
+    const closed=once(server,'close');
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  }
   await pool.end();
-  await admin.query('DROP SCHEMA '+schema+' CASCADE');
-  await admin.end();
+  try{
+    await admin.query('DROP SCHEMA '+schema+' CASCADE');
+    assert.equal((await admin.query('SELECT 1 FROM pg_namespace WHERE nspname=$1',[schema])).rowCount,0);
+  }finally{await admin.end();}
+  console.log('cleaned');
 }

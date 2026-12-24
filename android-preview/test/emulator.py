@@ -82,7 +82,8 @@ def private_test():
     def read():
         for line in proc.stdout:
             events.append(line.strip())
-    threading.Thread(target=read,daemon=True).start()
+    reader=threading.Thread(target=read,daemon=True)
+    reader.start()
 
     def check(label):
         count=events.count(label)
@@ -128,11 +129,13 @@ def private_test():
         assert not digest_active(), "a second job must not notify for the same date"
         print("Passed: repeat digest check did not post a duplicate")
     finally:
+        # EOF ends Node's readline loop and releases its stdin handle.
+        proc.stdin.close()
+        result=proc.wait(timeout=15)
+        reader.join(timeout=3)
         print("Private fixture events:", events)
-        if proc.poll() is None:
-            proc.stdin.write("stop\n")
-            proc.stdin.flush()
-            proc.wait(timeout=15)
+        assert result==0 and "cleaned" in events, "Private fixture cleanup failed"
+        print("Passed: HTTPS stopped and isolated PostgreSQL schema removed")
 
 assert "1" in (shell("getprop","ro.kernel.qemu"), shell("getprop","ro.boot.qemu"))
 assert shell("getprop","ro.build.version.sdk") == "35"
