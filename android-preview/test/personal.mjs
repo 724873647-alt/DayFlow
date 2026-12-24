@@ -19,8 +19,10 @@ try{
   console.log('Toolchain',preflight(current));
   assert.equal(identity(current),null);
   if(!process.stdin.isTTY){
-    assert.throws(()=>initialize({...current,testPass:undefined}),/交互窗口/);
-    assert.throws(()=>initialize({...current,testPass:true}),/交互窗口/);
+    const plain={...current,android:localConfig().android};
+    assert.throws(()=>initialize({...plain,testPass:undefined}),/交互窗口/);
+    assert.throws(()=>initialize({...plain,testPass:true}),/交互窗口/);
+    if(emulator)assert.throws(()=>initialize({...current,testPass:undefined}),/测试证书/);
     assert.equal(identity(current),null);
   }
   initialize(current);

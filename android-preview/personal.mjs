@@ -106,8 +106,9 @@ export function identity(ctx){
     return null;
   }
   requireThat(existsSync(p.key)&&existsSync(p.identity),restore);
-  const info=JSON.parse(read(p.identity));
-  requireThat(info.id===id && info.keyHash===digest(p.key),restore);
+  let info;
+  try{info=JSON.parse(read(p.identity));}catch{throw Error(restore);}
+  requireThat(info?.id===id && info.keyHash===digest(p.key),restore);
   if(info.last!==null){
     const last=info.last;
     requireThat(last?.id===id && [last.source,last.sha256,last.certificate].every(s=>hashPattern.test(s)),restore);
@@ -130,6 +131,8 @@ export function initialize(ctx){
     run(tools.keytool,['-genkeypair','-keystore',key,'-storetype','PKCS12','-alias',alias,
       '-keyalg','RSA','-keysize','3072','-validity','12000','-dname','CN=DayFlow Personal','-noprompt',
       ...(test?['-storepass:env','DAYFLOW_TEMPORARY_TEST_PASSWORD']:[])],!test,test);
+    // Some keytool versions exit successfully after too many invalid answers.
+    requireThat(existsSync(key),'未生成密钥。请重新打开工具，设置独立长密码并确保两次输入一致。');
     write(join(temp,'identity.json'),{id,keyHash:digest(key),last:null});
     renameSync(temp,paths(home).signing);
   });
