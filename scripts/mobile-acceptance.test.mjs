@@ -1,3 +1,4 @@
+import versions from "../shared/android-versions.json" with { type: "json" };
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -995,4 +996,23 @@ test('15 check results redact configuration and distinguish skipped external ser
     DAYFLOW_TLS_CERT:'not-a-certificate',DAYFLOW_TLS_KEY:'not-a-key'});
   assert.equal(badCert.https,'certificate');
   assert.doesNotMatch(JSON.stringify(badCert),/private|test-only|never-shared|do-not-copy|not-a-/);
+});
+
+test('16 shows a channel-specific manual update on Android without affecting browsers',async t=>{
+  const page=await login(t,'more');
+  await summary(page,'数据与同步');
+  assert.equal(await page.locator('.android-version').count(),0);
+  await page.addInitScript(code=>Object.defineProperty(navigator,'userAgent',{
+    value:'Mozilla/5.0 DayFlowAndroid/personal/'+code+'/old'
+  }),versions.personal.code-1);
+  await page.reload();
+  await summary(page,'数据与同步');
+  const panel=page.locator('.android-version');
+  for(const [width,scheme] of [[320,'dark'],[390,'light'],[768,'dark'],[1440,'light']]){
+    await page.setViewportSize({width,height:780});
+    await page.emulateMedia({colorScheme:scheme,reducedMotion:'reduce'});
+    await visible(panel.getByText('个人版 '+versions.personal.name+' 可更新',{exact:true}));
+    assert.equal(await panel.locator('a,button').count(),0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
 });

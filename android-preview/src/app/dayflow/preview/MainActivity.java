@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInfo;
 import android.provider.Settings;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -48,6 +49,8 @@ public final class MainActivity extends Activity {
     private TextView title;
     private Button devices;
     private boolean openInbox;
+    private PackageInfo installed;
+    private boolean personal;
     private int generation;
     private AlertDialog options;
     private static final String NOTIFY="android.permission.POST_NOTIFICATIONS";
@@ -58,6 +61,12 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        try {
+            installed=getPackageManager().getPackageInfo(getPackageName(),0);
+        } catch(PackageManager.NameNotFoundException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        personal="app.dayflow.personal".equals(getPackageName());
         root = new FrameLayout(this);
         root.setBackgroundColor(getColor(R.color.surface));
         if (Build.VERSION.SDK_INT >= 30) {
@@ -184,6 +193,8 @@ public final class MainActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(16),dp(20),dp(10));
         scroll.addView(box);
+        box.addView(line((personal?"个人版 ":"预览版 ")+installed.versionName
+            +"  ·  版本号 "+installed.getLongVersionCode(),14,R.color.secondary,false));
         box.addView(line(endpoint.usb?"当前使用 USB 验收":endpoint.origin,15,R.color.secondary,true));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("设备设置").setView(scroll)
                 .setNegativeButton("关闭",null).create();
@@ -246,7 +257,7 @@ public final class MainActivity extends Activity {
             try {
                 startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
             } catch(ActivityNotFoundException unavailable) {
-                tell("请在系统设置中找到 DayFlow 预览，打开通知管理。");
+                tell("请在系统设置中找到 "+getTitle()+"，打开通知管理。");
             }
         }));
         dialog.show();
@@ -283,6 +294,9 @@ public final class MainActivity extends Activity {
     private void configureWeb() {
         Endpoint trusted=endpoint;
         WebSettings settings = web.getSettings();
+        // This marker is only a display hint for the connected UI, never an auth credential.
+        settings.setUserAgentString(settings.getUserAgentString()+" DayFlowAndroid/"
+            +(personal?"personal":"preview")+"/"+installed.getLongVersionCode()+"/"+installed.versionName);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -372,7 +386,7 @@ public final class MainActivity extends Activity {
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(26), dp(24), dp(26), dp(24));
         if(endpoint.usb){
-            box.addView(line("DayFlow 预览  ·  USB", 15, R.color.secondary, true));
+            box.addView(line(getTitle()+"  ·  USB", 15, R.color.secondary, true));
             box.addView(line("连接电脑上的 DayFlow", 24, R.color.ink, true));
             box.addView(line("请用数据线连接电脑，并确认电脑的验收窗口显示“USB 已连接”。", 16, R.color.secondary, false));
             box.addView(line("窗口已关闭时，在项目目录重新运行 npm.cmd run acceptance:preview，然后使用新的临时口令。", 15, R.color.secondary, false));
@@ -430,6 +444,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onPause() {
         web.onPause();
+        // Preserve cookies with an explicit expiry. Do not extend short-lived sessions.
+        if(!endpoint.usb)CookieManager.getInstance().flush();
         super.onPause();
     }
 

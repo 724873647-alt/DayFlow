@@ -1,5 +1,6 @@
 // Device integration fixture. It runs only in the CI emulator job and uses disposable data.
 import assert from 'node:assert/strict';
+import versions from '../../shared/android-versions.json' with {type:'json'};
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:https';
@@ -49,14 +50,26 @@ try{
   installSessionAuth(app,'tester',password,config.origin,postgresSessionStore(pool),generation);
   app.get('/',(_req,res)=>res.type('html').send(`<!doctype html><meta charset="utf-8"><p>CI</p><script>
     async function login(){
+      const personal=navigator.userAgent.includes(" DayFlowAndroid/personal/");
+      if(personal && !navigator.userAgent.includes(" DayFlowAndroid/personal/${versions.personal.code-1}/")){
+        const session=await (await fetch('/api/auth/session')).json();
+        if(session.authenticated && localStorage.getItem('saved-choice')==='flexible' &&
+           navigator.userAgent.endsWith(" DayFlowAndroid/personal/${versions.personal.code}/${versions.personal.name}")){
+          await fetch('/api/retained');
+        }
+        return; // A lost cookie must fail the test, not trigger another login.
+      }
       const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({username:'tester',password:'${password}',remember:true})});
-      if(r.ok)await fetch('/api/connected');
+      if(r.ok && personal){
+        localStorage.setItem('saved-choice','flexible');
+        await fetch('/api/personal');
+      }else if(r.ok)await fetch('/api/connected');
     }
     onhashchange=()=>{if(location.hash==='#/inbox')fetch('/api/opened')};
     login();
   </script>`));
-  for(const name of ['connected','opened']){
+  for(const name of ['connected','opened','personal','retained']){
     app.get('/api/'+name,(_req,res)=>{console.log(name);res.sendStatus(200);});
   }
   app.get('/api/reminders',(req,res,next)=>{

@@ -1,5 +1,6 @@
 """Run only on the newly created CI AVD, without real services or user data."""
 from contextlib import contextmanager
+import json
 import os
 import re
 import subprocess
@@ -75,6 +76,45 @@ def private_address():
 def digest_active():
     return ("|"+app+"|401|") in shell("cmd","notification","list")
 
+def upgrade_test(events):
+    with open("../shared/android-versions.json",encoding="utf-8") as file:
+        release=json.load(file)["personal"]
+    personal=release["id"]
+    component=personal+"/"+app+".MainActivity"
+    def apk(name):
+        return os.path.join(os.environ["DAYFLOW_TLS_FIXTURE"],name+".apk")
+
+    def rejected(name,reason):
+        result=subprocess.run(["adb","install","-r",apk(name)],text=True,capture_output=True,timeout=45)
+        assert result.returncode!=0 and reason in result.stderr+result.stdout, result
+        print("Passed: Android rejected", reason)
+
+    assert "Success" in adb("install",apk("old"))
+    shell("am","start","-W","-n",component)
+    private_address()
+    tap("切换")
+    wait("personal login and stored WebView preference",lambda: "personal" in events)
+    tap("设备设置")
+    tap("设备操作触觉反馈")
+    tap("开启每日摘要")
+    tap("permission_allow_button",resource=True)
+    shell("input","keyevent","KEYCODE_HOME")
+    time.sleep(2)
+    rejected("wrong","INSTALL_FAILED_UPDATE_INCOMPATIBLE")
+    assert "Success" in adb("install","-r",apk("update"))
+    print("Passed: same signer in-place update")
+    rejected("old","INSTALL_FAILED_VERSION_DOWNGRADE")
+    assert "package:" in shell("pm","path",app)
+    assert "android.permission.POST_NOTIFICATIONS: granted=true" in shell("dumpsys","package",personal)
+    shell("am","start","-W","-n",component)
+    wait("retained private address, persistent session and WebView storage without another login",lambda: "retained" in events)
+    tap("设备设置")
+    nodes=screen()
+    assert any("个人版 "+release["name"] in node["text"] for node in nodes)
+    assert any(node["text"]=="设备操作触觉反馈" and node["checked"]=="true" for node in nodes)
+    assert events.count("personal")==1
+    print("Passed: version, native preference, notification permission and preview coexistence")
+
 def private_test():
     events = []
     proc = subprocess.Popen(["node","test/private.mjs"], stdout=subprocess.PIPE,
@@ -128,6 +168,7 @@ def private_test():
         check("eligible")
         assert not digest_active(), "a second job must not notify for the same date"
         print("Passed: repeat digest check did not post a duplicate")
+        upgrade_test(events)
     finally:
         # EOF ends Node's readline loop and releases its stdin handle.
         proc.stdin.close()

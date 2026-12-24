@@ -1,3 +1,4 @@
+import { AndroidVersion } from "./AndroidVersion";
 import { AcceptanceChecks } from "./AcceptanceChecks";
 import { ReminderCenter, type Reminder } from "./ReminderCenter";
 import { useEffect, useState, type ReactNode } from "react";
@@ -96,6 +97,7 @@ export function MoreWorkspace({ api, online, device, onReminder, onSecretary, on
         <button className="text-button" onClick={() => void onSync()}>刷新连接</button>
         {syncStatus && <p role="status">{syncStatus}</p>}
         {open==="sync"&&document.documentElement.dataset.usbPreview==="true"&&<AcceptanceChecks api={api}/>}
+        <AndroidVersion/>
         <ConnectionInfo/>
         {account}
       </>)}

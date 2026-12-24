@@ -75,3 +75,5 @@
 .digest-check { border-block: 1px solid var(--df-divider); margin-block: 8px; }
 .digest-check summary { min-height: var(--df-touch-target); color: var(--df-accent); }
 .digest-check small { margin-bottom: 12px; }
+.android-version { margin-block: 12px; padding-block: 12px 4px; border-block: 1px solid var(--df-divider); }
+.android-version [role=status] { color: var(--df-accent); font-weight: 650; }

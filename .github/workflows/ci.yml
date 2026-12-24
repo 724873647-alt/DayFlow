@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: node --test scripts/acceptance-config.test.mjs
+      - run: node --test scripts/acceptance-config.test.mjs android-preview/test/personal.test.mjs
       - run: npm test
       - run: npm run build
       - run: node --test scripts/mobile-acceptance.test.mjs
@@ -77,3 +77,18 @@ jobs:
           npm ci --ignore-scripts
           ./node_modules/.bin/tsc -p tsconfig.server.json
           bash android-preview/test/boot.sh
+  personal-windows:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2' && contains(github.event.head_commit.message, '[android-smoke]')
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node android-preview/personal.mjs --check
+      - run: node android-preview/test/personal.mjs

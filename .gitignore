@@ -16,3 +16,6 @@ coverage
 *.keystore
 *.jks
 *.p12
+*.apk
+*.aab
+*.idsig
