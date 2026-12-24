@@ -18,6 +18,11 @@ try{
   }
   console.log('Toolchain',preflight(current));
   assert.equal(identity(current),null);
+  if(!process.stdin.isTTY){
+    assert.throws(()=>initialize({...current,testPass:undefined}),/交互窗口/);
+    assert.throws(()=>initialize({...current,testPass:true}),/交互窗口/);
+    assert.equal(identity(current),null);
+  }
   initialize(current);
   assert.throws(()=>initialize(current),/重复/);
   const old={...current,release:{...current.release,code:current.release.code-1,name:'2.0.0-rc.1'}};

@@ -71,15 +71,15 @@ function tree(dir){
   return readdirSync(dir,{recursive:true,withFileTypes:true}).filter(entry=>entry.isFile())
     .map(entry=>join(entry.parentPath,entry.name)).sort();
 }
-function fixture(ctx){
+function fixturePassword(ctx){
   return process.env.GITHUB_ACTIONS==='true' && process.env.RUNNER_ENVIRONMENT==='github-hosted' &&
-    ctx.testPass && ctx.home.startsWith(process.env.RUNNER_TEMP+sep);
+    ctx.home.startsWith(process.env.RUNNER_TEMP+sep) && /^[a-f0-9]{64}$/.test(ctx.testPass) ? ctx.testPass : undefined;
 }
 export function inputs(ctx){
   const {android,release}=ctx;
   const xml=manifest(read(join(android,'AndroidManifest.xml')),release);
   const files=[...tree(join(android,'src')),...tree(join(android,'res'))];
-  if(!fixture(ctx)||android===root){
+  if(!fixturePassword(ctx)||android===root){
     requireThat(!files.some(f=>/ci_ca|\.(pem|p12|key|crt)$/i.test(f)) &&
       !files.some(f=>f.endsWith('.xml') && /<certificates|<trust-anchors/.test(read(f))),'签名已停止。请移除测试证书和额外信任设置。');
   }
@@ -120,7 +120,7 @@ export function initialize(ctx){
   requireThat(!identity(ctx),'签名已存在，不能重复创建。');
   inputs(ctx);
   const {home,tools}=ctx;
-  const test=fixture(ctx);
+  const test=fixturePassword(ctx);
   requireThat(test || process.stdin.isTTY && process.stdout.isTTY,'请在本机交互窗口中设置密码。');
   mkdirSync(home,{recursive:true,mode:0o700});
   temporary(home,work=>{
@@ -205,7 +205,7 @@ export function build(ctx){
     return verify(ctx);
   }
   const p=paths(home);
-  const test=fixture(ctx);
+  const test=fixturePassword(ctx);
   requireThat(test || process.stdin.isTTY && process.stdout.isTTY,'请在本机交互窗口中签名。');
   // A directory lock prevents two builds from publishing versions in reverse order.
   const lock=join(home,'.building');
