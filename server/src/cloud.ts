@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { cloudConfig, CloudStore } from "./cloud-store.js";
+import { cloudConfig, cloudListener, CloudStore } from "./cloud-store.js";
 import { cloudApp } from "./cloud-app.js";
 
 const invite=process.argv[2]==="--invite";
@@ -18,9 +18,10 @@ try {
     console.log("仅限 "+config.origin+" · 一次有效 · 7 天内使用\n"+await store.invite());
     await store.close();
   } else {
-    await store.initialize();
+    const listener=cloudListener(process.env);
+    await store.initialize(process.env.DAYFLOW_CLOUD_INVITES);
     const app=cloudApp(store,dist);
-    const service=app.listen(3001,process.env.DAYFLOW_CONTAINER==="1"?"0.0.0.0":"127.0.0.1",
+    const service=app.listen(listener.port,listener.host,
       ()=>console.log("DayFlow 邀请内测 · "+config.region));
     const stop=()=>service.close(()=>void store.close());
     process.once("SIGINT",stop);process.once("SIGTERM",stop);

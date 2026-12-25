@@ -5,9 +5,21 @@ import { migrations } from "./migrations.js";
 
 export type Region = "cn" | "global";
 export type CloudConfig = { region: Region; origin: string; database: string };
+export function cloudListener(env: NodeJS.ProcessEnv) {
+  const render=env.RENDER==="true";
+  const raw=render ? env.PORT??"10000" : "3001";
+  if(!/^[1-9]\d{0,4}$/.test(raw) || Number(raw)>65535)throw Error("云服务端口不合法。");
+  return {port:Number(raw),host:render||env.DAYFLOW_CONTAINER==="1"?"0.0.0.0":"127.0.0.1"};
+}
 export function cloudConfig(env: NodeJS.ProcessEnv): CloudConfig {
   const region = env.DAYFLOW_CLOUD_REGION;
-  const origin = env.DAYFLOW_CLOUD_ORIGIN || "";
+  const render=env.RENDER==="true";
+  const assigned=env.RENDER_EXTERNAL_URL||"";
+  if(render && (region!=="global" || env.IS_PULL_REQUEST==="true" ||
+      !/^https:\/\/[a-z0-9][a-z0-9-]*\.onrender\.com$/.test(assigned) ||
+      (env.DAYFLOW_CLOUD_ORIGIN && env.DAYFLOW_CLOUD_ORIGIN!==assigned)))
+    throw Error("Render 内测只接受海外正式服务的默认 HTTPS 地址。");
+  const origin=render?assigned:(env.DAYFLOW_CLOUD_ORIGIN||"");
   const database = env.DAYFLOW_CLOUD_DATABASE_URL || "";
   const url = URL.parse(database);
   if ((region !== "cn" && region !== "global") ||
@@ -72,7 +84,7 @@ export class CloudStore {
       throw error;
     } finally {client.release();}
   }
-  async initialize() {
+  async initialize(batch?:string) {
     await this.transaction(async c=>{
       await c.query("SELECT pg_advisory_xact_lock(1145133382,2)");
       const check=await c.query("SELECT to_regclass('public.tasks') AS tasks,to_regclass('public.dayflow_schema_migrations') AS personal");
@@ -86,6 +98,7 @@ export class CloudStore {
           id uuid PRIMARY KEY, username text UNIQUE NOT NULL, secret text NOT NULL, recovery text NOT NULL,
           created_at timestamptz NOT NULL DEFAULT now());
         CREATE TABLE IF NOT EXISTS df_cloud.invites (hash text PRIMARY KEY,expires timestamptz NOT NULL);
+        ALTER TABLE df_cloud.invites ADD COLUMN IF NOT EXISTS used_at timestamptz;
         CREATE TABLE IF NOT EXISTS df_cloud.sessions (
           hash text PRIMARY KEY, account uuid NOT NULL REFERENCES df_cloud.accounts ON DELETE CASCADE,
           expires timestamptz NOT NULL);
@@ -95,6 +108,16 @@ export class CloudStore {
       await c.query("INSERT INTO df_cloud.site VALUES(true,$1,$2) ON CONFLICT DO NOTHING",[region,origin]);
       const site=(await c.query("SELECT * FROM df_cloud.site")).rows[0];
       if(site.region!==region || site.origin!==origin)throw Error("数据库与区域或域名不匹配。");
+      if(batch){
+        const [version,area,siteOrigin,expiry,...codes]=batch.split("|");
+        if(version!=="v1"||area!==region||siteOrigin!==origin||!/^\d{13}$/.test(expiry)||
+          Number(expiry)>Date.now()+8*86400000||!codes.length||codes.length>10||
+          !codes.every(value=>/^[a-f0-9]{64}$/.test(value)))
+          throw Error("邀请摘要的区域、地址、有效期或格式不匹配。");
+        await c.query(`INSERT INTO df_cloud.invites(hash,expires)
+          SELECT digest,$2::timestamptz FROM unnest($1::text[]) AS digest
+          WHERE $2::timestamptz>now() ON CONFLICT(hash) DO NOTHING`,[codes,new Date(Number(expiry))]);
+      }
       await c.query("DELETE FROM df_cloud.invites WHERE expires<=now()");
       await c.query("DELETE FROM df_cloud.sessions WHERE expires<=now()");
     });
@@ -110,14 +133,14 @@ export class CloudStore {
   }
   async invite() {
     const code=token();
-    await this.control.query("INSERT INTO df_cloud.invites VALUES($1,now()+interval '7 days')",[hash(code)]);
+    await this.control.query("INSERT INTO df_cloud.invites(hash,expires) VALUES($1,now()+interval '7 days')",[hash(code)]);
     return code;
   }
   async register(username:string,password:string,invite:string) {
     const id=randomUUID(), name=schema(id), recovery=token();
     const secret=await encode(password);
     return this.transaction(async c=>{
-      const used=await c.query("DELETE FROM df_cloud.invites WHERE hash=$1 AND expires>now()",[hash(invite)]);
+      const used=await c.query("UPDATE df_cloud.invites SET used_at=now() WHERE hash=$1 AND used_at IS NULL AND expires>now()",[hash(invite)]);
       if(!used.rowCount)throw new CloudError(400,"邀请码无效、已使用或已过期。");
       const added=await c.query("INSERT INTO df_cloud.accounts(id,username,secret,recovery) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",
         [id,username,secret,hash(recovery)]);
@@ -172,6 +195,13 @@ export class CloudStore {
     const name=schema(id);
     const cached=this.spaces.get(name);
     if(cached)return cached;
+    // A matched route may finish before querying (for example a validation failure).
+    // Empty pools then have no connection removal event to retire them.
+    if(this.spaces.size>=30){
+      for(const [key,entry] of this.spaces){
+        if(!entry.totalCount && !entry.waitingCount)this.spaces.delete(key);
+      }
+    }
     if(this.spaces.size>=30)throw new CloudError(503,"当前使用人数较多，请稍后重试。");
     const url=new URL(this.config.database);
     url.searchParams.set("options","-c search_path="+name);

@@ -1,0 +1,18 @@
+# Optional new beta service. Do not assign an existing production service this name.
+# Supply the dedicated internal database URL in Render, never commit it.
+services:
+  - type: web
+    name: dayflow-global-invite-beta
+    runtime: docker
+    region: frankfurt
+    plan: free
+    branch: feature/dayflow-v2
+    autoDeployTrigger: "off"
+    dockerfilePath: ./deploy/beta/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    envVars:
+      - key: DAYFLOW_CLOUD_REGION
+        value: global
+      - key: DAYFLOW_CLOUD_DATABASE_URL
+        sync: false

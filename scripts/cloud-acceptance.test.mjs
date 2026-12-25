@@ -9,7 +9,7 @@ import { join,resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Pool } from 'pg';
 import { chromium } from 'playwright-core';
-import { CloudStore,cloudConfig,token } from '../dist-server/cloud-store.js';
+import { CloudStore,cloudConfig,cloudListener,token,hash } from '../dist-server/cloud-store.js';
 import { cloudApp } from '../dist-server/cloud-app.js';
 
 const url=URL.parse(process.env.DAYFLOW_TEST_DATABASE_URL);
@@ -43,7 +43,7 @@ after(async()=>{
     await store?.close();
   }finally{
     rmSync(temp,{force:true,recursive:true});
-    try{if(created)await admin.query('DROP DATABASE '+name+' WITH (FORCE)');}
+    try{if(created)await admin.query('DROP DATABASE '+name);}
     finally{await admin.end();}
   }
 });
@@ -220,6 +220,40 @@ test('17–20 separate regions accept the same username but never share invites,
     assert.equal((await overseas.workspace(b.id).query('SELECT id FROM tasks')).rowCount,0);
   }finally{
     await overseas.close();
-    await admin.query('DROP DATABASE '+secondName+' WITH (FORCE)');
+    await admin.query('DROP DATABASE '+secondName);
   }
+});
+
+test('19 Render uses the assigned overseas hostname, no preview service or wrong region',()=>{
+  const env={RENDER:'true',RENDER_EXTERNAL_URL:'https://demo-dayflow.onrender.com',
+    DAYFLOW_CLOUD_REGION:'global',DAYFLOW_CLOUD_DATABASE_URL:'postgres://host/dayflow_cloud_global'};
+  assert.equal(cloudConfig(env).origin,env.RENDER_EXTERNAL_URL);
+  assert.deepEqual(cloudListener(env),{host:'0.0.0.0',port:10000});
+  assert.equal(cloudListener({...env,PORT:'11111'}).port,11111);
+  assert.throws(()=>cloudListener({...env,PORT:'65536'}));
+  for(const change of [{DAYFLOW_CLOUD_REGION:'cn'},{IS_PULL_REQUEST:'true'},{RENDER_EXTERNAL_URL:'https://office.example.org'},
+    {DAYFLOW_CLOUD_ORIGIN:'https://other.onrender.com'},{RENDER_EXTERNAL_URL:''}]){
+    assert.throws(()=>cloudConfig({...env,...change}));
+  }
+});
+test('19 offline invite import uses digests, cannot cross regions, renew or replay used codes',async()=>{
+  const {prepareInvites}=await import('./prepare-invites.mjs');
+  const host='https://demo-dayflow.onrender.com';
+  const {codes,batch,expires}=prepareInvites('global',host,2);
+  assert.ok(codes.every(code=>!batch.includes(code)&&batch.includes(hash(code))));
+  assert.throws(()=>prepareInvites('cn',host,1));
+  assert.throws(()=>prepareInvites('global',host,11));
+  await assert.rejects(store.initialize(batch),/邀请摘要/);
+  const local=batch.replace('global|'+host,'cn|'+origin);
+  await store.initialize(local);
+  await store.register('sample1',password,codes[0]);
+  await store.initialize(local);
+  await assert.rejects(store.register('sample2',password,codes[0]),/邀请码/);
+  await store.register('sample2',password,codes[1]);
+  const stale=prepareInvites('global',host,1);
+  await store.initialize(stale.batch.replace('global|'+host,'cn|'+origin).replace(String(stale.expires),String(expires-8*86400000)));
+  await assert.rejects(store.register('sample3',password,stale.codes[0]),/邀请码/);
+});
+test('19 a request without a query cannot exhaust the workspace pool limit',()=>{
+  for(let n=0;n<40;n++)assert.equal(store.workspace(randomUUID()).totalCount,0);
 });

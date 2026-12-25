@@ -44,7 +44,7 @@ try{
   server.closeAllConnections();
   server.close();
   await store?.close();
-  try{if(created)await admin.query('DROP DATABASE '+name+' WITH (FORCE)');}
+  try{if(created)await admin.query('DROP DATABASE '+name);}
   finally{await admin.end();}
   console.log('cleaned');
 }

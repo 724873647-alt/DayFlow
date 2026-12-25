@@ -34,6 +34,8 @@ jobs:
       - run: node --test scripts/mobile-acceptance.test.mjs
       - run: node --test scripts/cloud-acceptance.test.mjs
       - if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2' && contains(github.event.head_commit.message, '[android-smoke]')
+        env:
+          DAYFLOW_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash deploy/beta/check.sh
   android-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/dayflow-v2'

@@ -8,6 +8,7 @@
     "android:beta": "node android-cloud/build.mjs",
     "cloud:start": "node dist-server/cloud.js",
     "cloud:invite": "node dist-server/cloud.js --invite",
+    "cloud:prepare-invites": "node scripts/prepare-invites.mjs",
     "acceptance": "npm run build && node scripts/acceptance.mjs",
     "dev": "concurrently \"npm:dev:api\" \"npm:dev:web\"",
     "dev:web": "vite --host 127.0.0.1",

@@ -27,7 +27,10 @@ export function cloudApp(store:CloudStore,dist:string) {
   app.use((req,res,next)=>{
     res.set({"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY",
       "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"});
-    if(!req.secure || req.get("host")!==host || (!["GET","HEAD"].includes(req.method) &&
+    // The hosting platform can probe the service over the internal network.
+    // Only the liveness endpoint accepts a plain GET. The exact host is still required.
+    const probe=req.method==="GET" && req.path==="/healthz";
+    if((!req.secure && !probe) || req.get("host")!==host || (!["GET","HEAD"].includes(req.method) &&
       (req.get("origin")!==origin || (req.method!=="DELETE"&&!req.is("application/json"))))){
       res.status(403).json({error:"请求来源无效。"});return;
     }
