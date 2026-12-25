@@ -12,14 +12,14 @@ const tls=env.DAYFLOW_TLS_FIXTURE;
 if(tls)assert.ok(tls.startsWith(env.RUNNER_TEMP+'/dayflow-https-'));
 const temp=mkdtempSync(join(env.RUNNER_TEMP,'beta build '));
 try{
-  for(const region of (tls?['cn']:['cn','global'])){
+  for(const region of ['cn','global']){
     withRegion(region,'https://'+region+'.example.org',config=>{
       const ctx={...config,home:join(temp,region),testPass:randomBytes(32).toString('hex')};
       preflight(ctx);
       if(tls){
         const res=join(ctx.android,'res');
         const values=join(res,'values/cloud.xml');
-        writeFileSync(values,readFileSync(values,'utf8').replace(ctx.origin,'https://10.0.2.2:5189'));
+        writeFileSync(values,readFileSync(values,'utf8').replace(ctx.origin,'https://10.0.2.2:'+(region==='cn'?5189:5190)));
         mkdirSync(join(res,'raw'));
         copyFileSync(join(tls,'ca.pem'),join(res,'raw/ci_ca.pem'));
         writeFileSync(join(res,'xml/cloud_network.xml'),'<network-security-config><base-config cleartextTrafficPermitted="false"/>'+
@@ -29,7 +29,7 @@ try{
       assert.throws(()=>identity({...ctx,origin:'https://other.example.org'}),/签名资料/);
       const bundle=build(ctx);
       assert.equal(verify(ctx).last.id,'app.dayflow.beta.'+region);
-      if(tls)copyFileSync(bundle.apk,join(tls,'beta.apk'));
+      if(tls)copyFileSync(bundle.apk,join(tls,'beta-'+region+'.apk'));
       console.log('Passed: beta '+region+' signed and verified, mismatched origin refused');
     });
   }

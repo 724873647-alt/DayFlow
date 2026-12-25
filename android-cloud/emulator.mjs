@@ -11,6 +11,9 @@ import { cloudApp } from '../dist-server/cloud-app.js';
 
 const env=process.env;
 assert.ok(env.GITHUB_ACTIONS==='true'&&env.RUNNER_ENVIRONMENT==='github-hosted'&&env.ANDROID_SERIAL==='emulator-5554');
+const region=process.argv[2];
+assert.ok(['cn','global'].includes(region));
+const port=region==='cn'?5189:5190;
 const url=new URL(env.DAYFLOW_TEST_DATABASE_URL);
 assert.equal(url.host,'127.0.0.1:5432');
 assert.equal(url.pathname,'/dayflow_v2_test_ci');
@@ -23,17 +26,17 @@ try{
   await admin.query('CREATE DATABASE '+name);
   created=true;
   url.pathname='/'+name;
-  store=new CloudStore({region:'cn',origin:'https://10.0.2.2:5189',database:url.href});
+  store=new CloudStore({region,origin:'https://10.0.2.2:'+port,database:url.href});
   await store.initialize();
   const app=cloudApp(store,resolve('../dist'));
   server.on('request',(req,res)=>{
     res.on('finish',()=>{
-      if(req.url==='/api/auth/session' && res.statusCode===200 && req.headers['user-agent']?.endsWith(' DayFlowBeta/cn'))
+      if(req.url==='/api/auth/session' && res.statusCode===200 && req.headers['user-agent']?.endsWith(' DayFlowBeta/'+region))
         console.log('regional-session');
     });
     app(req,res);
   });
-  server.listen(5189,'127.0.0.1');
+  server.listen(port,'127.0.0.1');
   await once(server,'listening');
   console.log('listening');
   for await(const line of createInterface({input:process.stdin}))if(line==='quit')break;

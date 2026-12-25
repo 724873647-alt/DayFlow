@@ -195,3 +195,31 @@ test('19–20 a stale tab cannot write after switching accounts, and wrong regio
   await page.getByText('暂时无法连接服务器',{exact:true}).waitFor();
   assert.equal(await page.locator('.today-workspace').count(),0);
 });
+test('17–20 separate regions accept the same username but never share invites, recovery codes, sessions or tasks',async()=>{
+  const secondName='dayflow_v2_test_global_'+randomUUID().replaceAll('-','');
+  await admin.query('CREATE DATABASE '+secondName);
+  const remote=new URL(url.href);
+  remote.pathname='/'+secondName;
+  const overseas=new CloudStore({region:'global',origin:'https://global.example.org',database:remote.href});
+  try{
+    await overseas.initialize();
+    const username='regional_user', invite=await store.invite();
+    await assert.rejects(overseas.register(username,password,invite),/邀请码/);
+    const recovery=await store.register(username,password,invite);
+    const other=await overseas.invite();
+    const secondPassword=randomUUID();
+    await overseas.register(username,secondPassword,other);
+    await assert.rejects(overseas.replace(username,randomUUID(),{code:recovery}),/恢复码/);
+    const cn=await store.login(username,password,false,'');
+    const global=await overseas.login(username,secondPassword,false,'');
+    assert.equal(await overseas.session(cn.value),undefined);
+    assert.equal(await store.session(global.value),undefined);
+    const a=await store.session(cn.value), b=await overseas.session(global.value);
+    assert.notEqual(a.id,b.id);
+    await store.workspace(a.id).query('INSERT INTO tasks(id,title) VALUES($1,$2)',[randomUUID(),'CN task']);
+    assert.equal((await overseas.workspace(b.id).query('SELECT id FROM tasks')).rowCount,0);
+  }finally{
+    await overseas.close();
+    await admin.query('DROP DATABASE '+secondName+' WITH (FORCE)');
+  }
+});

@@ -19,3 +19,6 @@ coverage
 *.apk
 *.aab
 *.idsig
+
+# Local beta operator credentials
+*.env

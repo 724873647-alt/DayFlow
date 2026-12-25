@@ -178,14 +178,14 @@ def private_test():
         assert result==0 and "cleaned" in events, "Private fixture cleanup failed"
         print("Passed: HTTPS stopped and isolated PostgreSQL schema removed")
 
-def beta_test():
-    beta="app.dayflow.beta.cn"
-    package=os.path.join(os.environ["DAYFLOW_TLS_FIXTURE"],"beta.apk")
+def beta_test(region):
+    beta="app.dayflow.beta."+region
+    package=os.path.join(os.environ["DAYFLOW_TLS_FIXTURE"],"beta-"+region+".apk")
     assert "Success" in adb("install",package)
     shell("am","start","-W","-n",beta+"/"+app+".MainActivity")
     wait("regional beta shows retry while the service is offline",lambda: any(n["text"]=="重新连接" for n in screen()))
     events=[]
-    proc=subprocess.Popen(["node","../android-cloud/emulator.mjs"],stdout=subprocess.PIPE,stdin=subprocess.PIPE,text=True)
+    proc=subprocess.Popen(["node","../android-cloud/emulator.mjs",region],stdout=subprocess.PIPE,stdin=subprocess.PIPE,text=True)
     def read():
         for line in proc.stdout:
             events.append(line.strip())
@@ -196,7 +196,10 @@ def beta_test():
         tap("重新连接")
         wait("beta reaches its configured regional login over HTTPS",lambda: "regional-session" in events)
         wait("production invitation form rendered",lambda: any("受邀注册" in n["text"] for n in screen()))
-        assert not any(n["text"]=="设备设置" for n in screen())
+        labels=[n["text"] for n in screen()]
+        expected="中国大陆区" if region=="cn" else "海外区"
+        assert any(expected in label for label in labels) and "设备设置" not in labels
+        print("Passed: region label and cloud-only login",region)
         tap("受邀注册")
         wait("registration screen",lambda: any("邀请码" in n["text"] for n in screen()))
     finally:
@@ -238,7 +241,12 @@ try:
         wait("logout revokes the session",lambda: "revoked" in seen)
     adb("reverse","--remove","tcp:5188")
     private_test()
-    beta_test()
+    for region in ("cn","global"):
+        print("Checking Android beta:",region)
+        beta_test(region)
+    for region in ("cn","global"):
+        assert "package:" in shell("pm","path","app.dayflow.beta."+region)
+    print("Passed: both regional applications installed independently")
 
 finally:
     print(shell("logcat","-d","-t","100","AndroidRuntime:E","*:S")[-2000:])
