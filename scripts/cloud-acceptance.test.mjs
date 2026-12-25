@@ -257,3 +257,87 @@ test('19 offline invite import uses digests, cannot cross regions, renew or repl
 test('19 a request without a query cannot exhaust the workspace pool limit',()=>{
   for(let n=0;n<40;n++)assert.equal(store.workspace(randomUUID()).totalCount,0);
 });
+
+test('20.9 read-only recovery check verifies a separate copy of two workspaces and detects divergence',async()=>{
+  const sql=readFileSync(new URL('../deploy/beta/check-snapshot.sql',import.meta.url),'utf8');
+  const source='dayflow_v2_test_source_'+randomUUID().replaceAll('-','');
+  const copy='dayflow_v2_test_copy_'+randomUUID().replaceAll('-','');
+  const connect=db=>{
+    const uri=new URL(url.href);
+    uri.pathname='/'+db;
+    return new CloudStore({region:'global',origin:'https://demo-dayflow.onrender.com',database:uri.href});
+  };
+  async function inspect(db){
+    const client=await db.control.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const {rows}=await client.query(sql);
+      assert.equal(rows.length,1);
+      const {database_name,...report}=rows[0];
+      assert.equal(database_name,new URL(db.config.database).pathname.slice(1));
+      return report;
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  }
+  // Both databases are disposable. No connections to the original are open during copying.
+  await admin.query('CREATE DATABASE '+source);
+  let live=connect(source), restored;
+  try{
+    await live.initialize();
+    const users=['snapshot_a','snapshot_b'];
+    const ids=[];
+    for(const user of users){
+      await live.register(user,password,await live.invite());
+      const session=await live.login(user,password,false,'');
+      const {id}=await live.session(session.value);
+      ids.push(id);
+      const space=live.workspace(id);
+      await space.query('INSERT INTO tasks(id,title) VALUES($1,$2)',[randomUUID(),user+' private']);
+      await space.query("INSERT INTO personal_projects(id,title,goal,category_id) SELECT $1,$2,'test',id FROM categories WHERE is_inbox",[randomUUID(),user]);
+      await space.query("INSERT INTO flexible_goals(id,title,cycle,target_count,start_date) VALUES($1,$2,'week',3,current_date)",[randomUUID(),user]);
+    }
+    await live.workspace(ids[1]).query('UPDATE tasks SET deleted_at=now()');
+    const baseline=await inspect(live);
+    assert.equal(baseline.inventory_status,'OK');
+    assert.equal(baseline.region,'global');
+    assert.deepEqual([baseline.accounts,baseline.workspaces,baseline.tasks_including_trash,
+      baseline.projects,baseline.goals],['2','2','2','2','2']);
+    assert.match(baseline.data_check,/^[a-f0-9]{64}$/);
+    assert.doesNotMatch(JSON.stringify(baseline),/snapshot_[ab]|private/);
+    await live.close();
+    live=null;
+    await admin.query('CREATE DATABASE '+copy+' TEMPLATE '+source);
+    restored=connect(copy);
+    live=connect(source);
+    assert.deepEqual(await inspect(restored),baseline);
+    await restored.initialize();
+    for(const [i,user] of users.entries()){
+      const session=await restored.login(user,password,false,'');
+      const {id}=await restored.session(session.value);
+      assert.equal(id,ids[i]);
+      const {rows}=await restored.workspace(id).query('SELECT title,deleted_at IS NOT NULL AS deleted FROM tasks');
+      assert.deepEqual(rows,[{title:user+' private',deleted:i===1}]);
+    }
+    assert.deepEqual(await inspect(restored),baseline);
+    const space=restored.workspace(ids[0]);
+    await space.query("UPDATE tasks SET title='changed on the copy'");
+    const changed=await inspect(restored);
+    assert.equal(changed.tasks_including_trash,baseline.tasks_including_trash);
+    assert.notEqual(changed.data_check,baseline.data_check);
+    await space.query('ALTER TABLE reflections RENAME TO missing_reflections');
+    assert.equal((await inspect(restored)).inventory_status,'CHECK');
+    await space.query('ALTER TABLE missing_reflections RENAME TO reflections');
+    assert.equal((await inspect(restored)).inventory_status,'OK');
+    await space.query('DELETE FROM dayflow_schema_migrations WHERE version=7');
+    assert.equal((await inspect(restored)).inventory_status,'CHECK');
+    await assert.rejects(restored.initialize(),/Migration history/);
+    assert.deepEqual(await inspect(live),baseline);
+  }finally{
+    await live?.close();
+    await restored?.close();
+    if(restored)await admin.query('DROP DATABASE '+copy);
+    await admin.query('DROP DATABASE '+source);
+  }
+});

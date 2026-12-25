@@ -1,14 +1,14 @@
 # DayFlow 海外区 · Render 法兰克福准备指南
 
-已知条件为用户已有 Render 法兰克福资源，尚未购买域名。当前没有确认服务类型、套餐、数据库或是否在运行其他业务。以下内容供发布者使用。朋友拿到海外内测包和邀请码后，只需在手机上注册。
+海外区现已使用 Render 法兰克福独立 Docker Web Service 与同区 Neon 项目的专用数据库。首次部署版本为 9a3fa0d。20.6～20.8 已通过，下一步见 [云端快照与独立恢复核对](DayFlow-Cloud-Recovery.md)。保持原有服务和 Render 设置不变。下方首次部署示例里的 Render Postgres 内部地址仅适用于该备选方案。当前 Neon 实例使用启用 TLS 的直连地址。
 
-## 现在只做这一项
+## 新环境首次盘点（现有海外区跳过）
 
 1. 登录 [Render 控制台](https://dashboard.render.com/)，选择工作区并查看服务列表。
 2. 查看每一项的类型、区域、套餐和用途。Web Service 可以运行后端，Static Site 只提供前端页面，Postgres 用于存储数据。已有服务不一定同时包含这三项。
 3. 只记录类型、Frankfurt、Free 或付费档位、是否已有业务。不要发数据库连接串、密码、API Key、邀请码或恢复码。不要改已有服务的环境变量和部署分支。没有确认前，不需要开新服务。
 
-## 准备目标
+## 备选方案的准备目标（仅适用于另建 Render Postgres）
 
 海外测试使用下列独立资源。不要把当前个人版的数据库、密钥或模型环境变量复制过来。
 
@@ -21,7 +21,7 @@
 
 独立服务开始使用后不要随意改名或切换域名。系统会检查站点与数据库绑定，原安装包也固定访问该地址。此配置供海外区使用。中国大陆区使用自己的服务器、域名、数据库和签名，另行核对接入和备案条件。
 
-## 确认资源和费用后再执行
+## 备选方案的首次部署（现有海外区跳过）
 
 [配置模板](../deploy/beta/render.frankfurt.yaml) 仅声明独立的免费测试 Web Service，不会替你创建数据库。模板未联网提交给 Render。模板中的名称只用于新服务。如发现同名已有服务、待替换资源、预计扣费或目标区域不符，先暂停。不要将模板绑定到运行中业务。初次创建会触发部署。模板关闭后续按提交自动部署，仍需检查控制台中的 Blueprint 同步设置。正式外测前应审查服务可用性、数据库备份与恢复、隐私和分发条件。
 
@@ -41,10 +41,12 @@ Invoke-RestMethod -Uri "$site/api/auth/session" | Select-Object mode,region,auth
 
 ## 不用服务器终端生成邀请
 
-先确认电脑已同步开发分支，使用 Node.js 22 或更高版本。以下示例仅生成一个海外邀请码，沿用上一步核对的 $site。操作时不要录屏或共享终端。
+先确认电脑已同步开发分支，使用项目支持的 Node.js 版本。以下示例仅生成一个海外邀请码，在 PowerShell 中按提示输入已验证的 Render HTTPS 地址。操作时不要录屏或共享终端。
 
 ~~~powershell
 Set-Location -LiteralPath 'D:\Projects\DayFlow'
+$site = (Read-Host '粘贴海外内测服务 HTTPS 地址').TrimEnd('/')
+if ($site -notmatch '^https://[a-z0-9-]+\.onrender\.com$') { throw '请核对海外内测服务地址' }
 npm.cmd run cloud:prepare-invites -- global $site 1
 ~~~
 
